@@ -1,0 +1,38 @@
+{
+	"schemaVersion": 1,
+	"id": "moment",
+	"version": "${version}",
+	"name": "Moment",
+	"description": "Lightweight gameplay state recorder, replay studio, and offline video exporter for Fabric.",
+	"authors": [
+		"MinexInd"
+	],
+	"contact": {},
+	"license": "MIT",
+	"icon": "assets/moment/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"net.minex.moment.Moment"
+		],
+		"client": [
+			"net.minex.moment.client.MomentClient"
+		],
+		"fabric-client-gametest": [
+			"net.minex.moment.client.gametest.ReplayRoundTripClientGameTest"
+		]
+	},
+	"mixins": [
+		"moment.mixins.json",
+		{
+			"config": "moment.client.mixins.json",
+			"environment": "client"
+		}
+	],
+	"depends": {
+		"fabricloader": ">=0.19.5",
+		"minecraft": "~1.21.11",
+		"java": ">=21",
+		"fabric-api": "*"
+	}
+}

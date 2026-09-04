@@ -1,0 +1,48 @@
+{
+	"required": true,
+	"package": "net.minex.moment.client.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"client": [
+		"CameraMixin",
+		"ChatInputSuggestorMixin",
+		"ChatScreenAccessor",
+		"ClientPlayNetworkHandlerSoundMixin",
+		"ClientPlayerEntityReplayMixin",
+		"ClientPlayerInteractionManagerMixin",
+		"ClientPlayerLikeStateAccessor",
+		"ClientWorldPropertiesMixin",
+		"ClientWorldReplayMixin",
+		"ExportGameRendererMixin",
+		"ExportRenderTickMixin",
+		"GameRendererMixin",
+		"GameRendererOverlayAccessor",
+		"GameRendererSeekMixin",
+		"HeldItemRendererAccessor",
+		"HeldItemRendererMixin",
+		"InGameHudMixin",
+		"KeyBindingAccessor",
+		"KeyboardInputMixin",
+		"KeyboardReplayMixin",
+		"LimbAnimatorAccessor",
+		"LimbAnimatorMixin",
+		"LivingEntityReplayAccessor",
+		"LivingEntityReplayMixin",
+		"MessageHandlerSeekMixin",
+		"MinecraftClientInputMixin",
+		"MinecraftClientRenderMixin",
+		"MouseMixin",
+		"ParticleManagerReplayMixin",
+		"PlayerEntityReplayMixin",
+		"ScreenMixin",
+		"SoundManagerMixin",
+		"SplashOverlayMixin",
+		"ToastManagerReplayMixin",
+		"WorldWeatherMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	},
+	"overwrites": {
+		"requireAnnotations": true
+	}
+}
