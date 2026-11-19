@@ -1,0 +1,76 @@
+package net.minex.moment.client.export;
+
+import java.util.List;
+
+/** Creator export presets modeled after standard YouTube / archival workflows. */
+public final class ExportPresets {
+	public record Preset(
+			String id,
+			String displayName,
+			String description,
+			ExportSettings settings
+	) {
+	}
+
+	private static final ExportSettings YOUTUBE_1080P60 = new ExportSettings(
+			1920, 1080, 60, "youtube_1080p60", "auto", "mp4",
+			ExportSettings.RateMode.CRF, 18, 18_000, 0L, -1L, true, true, false
+	);
+	private static final ExportSettings YOUTUBE_1440P60 = new ExportSettings(
+			2560, 1440, 60, "youtube_1440p60", "auto", "mp4",
+			ExportSettings.RateMode.CRF, 17, 32_000, 0L, -1L, true, true, false
+	);
+	private static final ExportSettings YOUTUBE_4K60 = new ExportSettings(
+			3840, 2160, 60, "youtube_4k60", "auto", "mp4",
+			ExportSettings.RateMode.CRF, 16, 55_000, 0L, -1L, true, true, false
+	);
+	private static final ExportSettings FAST_PREVIEW = new ExportSettings(
+			1280, 720, 30, "fast_preview", "auto", "mp4",
+			ExportSettings.RateMode.CRF, 24, 6_000, 0L, -1L, true, true, false
+	);
+	private static final ExportSettings LOSSLESS = new ExportSettings(
+			0, 0, 60, "lossless", "libx264", "mkv",
+			ExportSettings.RateMode.CRF, 0, 80_000, 0L, -1L, true, false, false
+	);
+
+	private static final List<Preset> ALL = List.of(
+			new Preset("youtube_1080p60", "YouTube 1080p60", "1920x1080 @ 60fps, MP4, CRF 18", YOUTUBE_1080P60),
+			new Preset("youtube_1440p60", "YouTube 1440p60", "2560x1440 @ 60fps, MP4, CRF 17", YOUTUBE_1440P60),
+			new Preset("youtube_4k60", "YouTube 4K60", "3840x2160 @ 60fps, MP4, CRF 16", YOUTUBE_4K60),
+			new Preset("fast_preview", "Fast Preview", "1280x720 @ 30fps, MP4, CRF 24", FAST_PREVIEW),
+			new Preset("lossless", "Lossless", "Window Res @ 60fps, MKV, x264 CRF 0", LOSSLESS)
+	);
+
+	private ExportPresets() {
+	}
+
+	public static List<Preset> all() {
+		return ALL;
+	}
+
+	public static ExportSettings youtube1080p60() {
+		return YOUTUBE_1080P60;
+	}
+
+	public static ExportSettings byId(String id) {
+		if (id != null) {
+			for (Preset preset : ALL) {
+				if (preset.id().equals(id)) {
+					return preset.settings().copy();
+				}
+			}
+		}
+		return null;
+	}
+
+	public static Preset findPreset(String id) {
+		if (id != null) {
+			for (Preset preset : ALL) {
+				if (preset.id().equals(id)) {
+					return preset;
+				}
+			}
+		}
+		return null;
+	}
+}
