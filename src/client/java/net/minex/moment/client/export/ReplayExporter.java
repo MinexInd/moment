@@ -1,0 +1,998 @@
+package net.minex.moment.client.export;
+
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.screen.GameMenuScreen;
+import net.minecraft.client.gui.screen.TitleScreen;
+import net.minecraft.client.sound.SoundInstance;
+import net.minecraft.text.Text;
+import net.minex.moment.client.replay.ReplayFiles;
+import net.minex.moment.client.replay.ReplayGuiController;
+import net.minex.moment.client.replay.ReplayManager;
+import net.minex.moment.client.replay.ReplayPlayback;
+import net.minex.moment.client.replay.ReplayProject;
+import net.minex.moment.rec.MomentFormat;
+import net.minex.moment.rec.MomentReader;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Deterministic offline replay-to-video exporter.
+ *
+ * Uncaps FPS, disables VSync/AFK throttling, walks active {@link ReplayProject.ClipSegment}
+ * cuts in deterministic 1000/fps increments scaled by segment speed, reads back pure 3D world
+ * frames via a 3-slot Blaze3D PBO ring, and streams raw bottom-up RGBA + optional effects/audio
+ * into FFmpeg on a dedicated writer thread.
+ */
+public final class ReplayExporter {
+	private static final Logger LOGGER = LoggerFactory.getLogger("moment");
+	private static final byte[] POISON = new byte[0];
+	private static final long START_TIMEOUT_MS = 30_000;
+	private static final long WARMUP_TIMEOUT_MS = 2_500;
+	private static final int WARMUP_MIN_FRAMES = 4;
+	private static final long FINISH_TIMEOUT_MS = 25_000;
+	private static final int STDERR_TAIL_LIMIT = 40;
+
+	private static ReplayExporter active;
+	private static volatile boolean steppingFrame;
+	private static volatile float steppingTickDelta;
+	private static volatile float steppingDynamicDelta = 1.0f;
+
+	private final MinecraftClient client;
+	private final String ffmpegExecutable;
+	private final ExportSettings settings;
+	private final ReplayProject project;
+	private final String resolvedEncoder;
+	private final Path output;
+	private final Path videoOnlyOutput;
+	private final Path gameAudioWav;
+	private final Path logFile;
+	private final ReplayProject.AudioTrack audioTrack;
+	private final float gameAudioVolume;
+	private final ReplayAudioMixer audioMixer;
+	private final Process process;
+	private final PboReadback readback;
+	private final BlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(6);
+	private final Thread writer;
+	private final Thread stderrDrainer;
+	private final Deque<String> stderrTail = new ArrayDeque<>(STDERR_TAIL_LIMIT);
+
+	private final boolean hudWasHidden;
+	private final boolean vsyncWasEnabled;
+	private final int previousMaxFps;
+	private final boolean pauseOnLostFocusWasEnabled;
+
+	private final Path primaryReplayFile;
+	private Path activeClipFile;
+	private List<ReplayProject.ClipSegment> segments;
+	private long headerClipStartMs;
+	private long headerClipEndMs;
+	private int segmentIndex;
+	private long estimatedTotalFrames;
+
+	private boolean armed = true;
+	private boolean warmingUp;
+	private boolean awaitingPostArmTick;
+	private volatile boolean seekingCutGap;
+	private long armedAt;
+	private long warmupStartedAt;
+	private int warmupFrames;
+	private long lastArmedPumpMs;
+	private long renderStartWallMs;
+	private double currentTimeMs;
+	private boolean worldCapturedThisFrame;
+	private volatile boolean finishing;
+	private volatile boolean cancelled;
+	private volatile String failure;
+	private volatile long framesRendered;
+	private volatile long framesWritten;
+	private long lastTitleUpdate;
+
+	private ReplayExporter(
+			MinecraftClient client,
+			String ffmpeg,
+			Path primaryReplayFile,
+			Path initialClipFile,
+			Path output,
+			int sourceWidth,
+			int sourceHeight,
+			List<ReplayProject.ClipSegment> segments,
+			long headerClipStartMs,
+			long headerClipEndMs,
+			ExportSettings settings,
+			ReplayProject project,
+			String resolvedEncoder,
+			ReplayProject.VisualEffects effects,
+			ReplayProject.AudioTrack audioTrack
+	) throws IOException {
+		this.client = client;
+		this.ffmpegExecutable = ffmpeg;
+		this.primaryReplayFile = primaryReplayFile;
+		this.activeClipFile = initialClipFile;
+		this.settings = settings;
+		this.project = project;
+		this.resolvedEncoder = resolvedEncoder;
+		this.output = output;
+		this.logFile = output.resolveSibling(output.getFileName() + ".log");
+		this.audioTrack = audioTrack;
+		this.gameAudioVolume = project != null ? Math.max(0.0f, Math.min(2.0f, project.gameAudioVolume())) : 1.0f;
+		boolean mayNeedMux = this.gameAudioVolume > 0.01f || this.audioTrack != null;
+		String ext = "mkv".equalsIgnoreCase(settings.container()) ? ".mkv" : ".mp4";
+		this.videoOnlyOutput = mayNeedMux ? output.resolveSibling(output.getFileName() + ".video" + ext) : output;
+		this.gameAudioWav = output.resolveSibling(output.getFileName() + ".game.wav");
+		this.audioMixer = this.gameAudioVolume > 0.01f ? new ReplayAudioMixer() : null;
+		this.segments = new ArrayList<>(segments);
+		this.headerClipStartMs = headerClipStartMs;
+		this.headerClipEndMs = headerClipEndMs;
+		this.estimatedTotalFrames = estimateTotalFrames(this.segments, settings.fps());
+		this.currentTimeMs = this.segments.isEmpty() ? Math.max(0L, settings.inMs()) : this.segments.get(0).startMs();
+
+		this.hudWasHidden = client.options.hudHidden;
+		this.vsyncWasEnabled = client.options.getEnableVsync().getValue();
+		this.previousMaxFps = client.options.getMaxFps().getValue();
+		this.pauseOnLostFocusWasEnabled = client.options.pauseOnLostFocus;
+
+		Files.createDirectories(output.getParent());
+		// Pipe rawvideo without audio first; game audio + music are muxed with -c:v copy at finish
+		List<String> command = EncoderProber.buildCommand(
+				ffmpeg, videoOnlyOutput, sourceWidth, sourceHeight, settings, resolvedEncoder, true, effects, null);
+		LOGGER.info("starting offline export ({}, {}x{} -> {}x{} @ {} fps, {} segments, gameAudio={}): {}",
+				resolvedEncoder, sourceWidth, sourceHeight,
+				settings.width() > 0 ? settings.width() : sourceWidth,
+				settings.height() > 0 ? settings.height() : sourceHeight,
+				settings.fps(), this.segments.size(), String.format(Locale.ROOT, "%.0f%%", gameAudioVolume * 100.0f),
+				output.getFileName());
+
+		this.process = new ProcessBuilder(command)
+				.redirectOutput(ProcessBuilder.Redirect.DISCARD)
+				.start();
+		this.readback = new PboReadback();
+		this.stderrDrainer = new Thread(this::drainStderr, "moment-export-stderr");
+		this.stderrDrainer.setDaemon(true);
+		this.stderrDrainer.start();
+		this.writer = new Thread(this::writeLoop, "moment-export-writer");
+		this.writer.setDaemon(true);
+		this.writer.start();
+		this.armedAt = System.currentTimeMillis();
+		this.renderStartWallMs = this.armedAt;
+	}
+
+	/** Starts an export with default settings (60 fps, window resolution, MP4). Returns output path or null. */
+	public static Path start(MinecraftClient client, Path replayFile) {
+		return start(client, replayFile, ExportSettings.defaults());
+	}
+
+	/** Starts a deterministic offline export of {@code replayFile} using {@code settings}. */
+	public static Path start(MinecraftClient client, Path replayFile, ExportSettings settings) {
+		if (active != null || replayFile == null || client == null) {
+			return null;
+		}
+		ExportProgressOverlay.ensureRegistered();
+		ExportSettings cfg = settings == null ? ExportSettings.defaults() : settings.sanitized();
+		String ffmpeg = FfmpegManager.locate();
+		if (ffmpeg == null) {
+			message(client, Text.translatable("moment.export.no_ffmpeg"));
+			return null;
+		}
+		int fbWidth = client.getWindow().getFramebufferWidth();
+		int fbHeight = client.getWindow().getFramebufferHeight();
+		if (fbWidth <= 0 || fbHeight <= 0) {
+			message(client, Text.translatable("moment.export.failed", "empty framebuffer"));
+			return null;
+		}
+
+		EncoderProber.ProbeResult probe = EncoderProber.cachedResult();
+		if (probe == null || !ffmpeg.equals(probe.ffmpegExecutable())) {
+			if ("auto".equalsIgnoreCase(cfg.encoderId())) {
+				probe = EncoderProber.probeAsync(ffmpeg).join();
+			}
+		}
+		String encoder = EncoderProber.resolveEncoder(cfg, probe);
+		Path output = outputFor(replayFile, cfg.container());
+		ReplaySummary summary = summarize(replayFile);
+		ReplayProject proj = cfg.project() != null ? cfg.project() : ReplayProject.loadIfExists(summary.replayId());
+		List<ReplayProject.ClipSegment> exportSegments = resolveSegments(
+				proj, cfg, summary.durationMs(), summary.clipStartMs(), summary.clipEndMs());
+		ReplayProject.VisualEffects effects = proj != null ? proj.effects() : null;
+		ReplayProject.AudioTrack audio = validateAudio(proj != null ? proj.audioTrack() : null);
+
+		try {
+			Path initialClipFile = exportSegments.isEmpty()
+					? replayFile
+					: resolveSegmentFile(exportSegments.get(0), replayFile);
+			ReplayExporter exporter = new ReplayExporter(
+					client, ffmpeg, replayFile, initialClipFile, output, fbWidth, fbHeight, exportSegments,
+					summary.clipStartMs(), summary.clipEndMs(), cfg, proj, encoder, effects, audio);
+			active = exporter;
+
+			client.options.hudHidden = !shouldShowHudInExport();
+			client.options.getEnableVsync().setValue(false);
+			client.getWindow().setVsync(false);
+			client.options.getMaxFps().setValue(260);
+			client.options.pauseOnLostFocus = false;
+
+			long initialSeekMs = exportSegments.isEmpty() ? cfg.inMs() : exportSegments.get(0).startMs();
+			ReplayManager.forcePlayProjectAt(client, initialClipFile, proj, initialSeekMs);
+			return output;
+		} catch (IOException e) {
+			LOGGER.error("could not start ffmpeg for {}", output, e);
+			message(client, Text.translatable("moment.export.failed",
+					e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+			return null;
+		}
+	}
+
+	public static long estimateTotalFrames(List<ReplayProject.ClipSegment> segments, int fps) {
+		if (segments == null || segments.isEmpty()) {
+			return 0L;
+		}
+		int safeFps = Math.max(1, fps);
+		long total = 0L;
+		for (ReplayProject.ClipSegment seg : segments) {
+			if (seg == null || seg.endMs() <= seg.startMs()) {
+				continue;
+			}
+			double stepMs = (1000.0 / safeFps) * clampSpeed(seg.speed());
+			long span = seg.endMs() - seg.startMs();
+			total += Math.max(1L, (long) Math.ceil(span / stepMs - 1e-9));
+		}
+		return total;
+	}
+
+	private static List<ReplayProject.ClipSegment> resolveSegments(
+			ReplayProject project,
+			ExportSettings cfg,
+			long durationMs,
+			long headerClipStartMs,
+			long headerClipEndMs
+	) {
+		long safeHeaderStart = Math.max(0L, headerClipStartMs);
+		long safeHeaderEnd = headerClipEndMs > safeHeaderStart
+				? (durationMs > 0 ? Math.min(durationMs, headerClipEndMs) : headerClipEndMs)
+				: Math.max(0L, durationMs);
+		if (project != null) {
+			List<ReplayProject.ClipSegment> fromProject = project.exportSegments(durationMs);
+			if (fromProject != null && !fromProject.isEmpty()) {
+				return sanitizeSegments(fromProject, durationMs);
+			}
+		}
+		long start = Math.max(safeHeaderStart, Math.max(0L, cfg.inMs()));
+		long end = cfg.outMs() > start
+				? (safeHeaderEnd > 0 ? Math.min(safeHeaderEnd, cfg.outMs()) : cfg.outMs())
+				: safeHeaderEnd;
+		if (end > start) {
+			return List.of(new ReplayProject.ClipSegment(start, end, 1.0));
+		}
+		return List.of();
+	}
+
+	private static List<ReplayProject.ClipSegment> sanitizeSegments(
+			List<ReplayProject.ClipSegment> input,
+			long durationMs
+	) {
+		List<ReplayProject.ClipSegment> out = new ArrayList<>();
+		long cursor = 0L;
+		for (ReplayProject.ClipSegment seg : input) {
+			if (seg == null) {
+				continue;
+			}
+			long s = Math.max(cursor, Math.max(0L, seg.startMs()));
+			long e = durationMs > 0 ? Math.min(durationMs, seg.endMs()) : seg.endMs();
+			if (e > s) {
+				out.add(new ReplayProject.ClipSegment(s, e, clampSpeed(seg.speed())));
+				cursor = e;
+			}
+		}
+		return out;
+	}
+
+	private static ReplayProject.AudioTrack validateAudio(ReplayProject.AudioTrack track) {
+		if (track == null || track.filePath() == null || track.filePath().isBlank()) {
+			return null;
+		}
+		try {
+			Path p = Path.of(track.filePath());
+			if (!Files.isRegularFile(p)) {
+				LOGGER.warn("skipping missing audio track: {}", track.filePath());
+				return null;
+			}
+			return track;
+		} catch (Exception e) {
+			LOGGER.warn("invalid audio track path: {}", track.filePath(), e);
+			return null;
+		}
+	}
+
+	private static double clampSpeed(double speed) {
+		if (Double.isNaN(speed) || Double.isInfinite(speed)) {
+			return 1.0;
+		}
+		return Math.max(0.05, Math.min(8.0, speed));
+	}
+
+	public static boolean isRunning() {
+		return active != null;
+	}
+
+	public static boolean isExporting() {
+		return active != null;
+	}
+
+	public static boolean isWarmingUp() {
+		ReplayExporter exporter = active;
+		return exporter != null && (exporter.armed || exporter.warmingUp);
+	}
+
+	public static boolean shouldShowHudInExport() {
+		ReplayExporter exporter = active;
+		return exporter != null && exporter.settings.includeHud();
+	}
+
+	public static boolean isSteppingFrame() {
+		return steppingFrame;
+	}
+
+	public static float currentTickDelta() {
+		return steppingTickDelta;
+	}
+
+	public static float currentDynamicDelta() {
+		return steppingDynamicDelta;
+	}
+
+	public static Path activeOutput() {
+		return active == null ? null : active.output;
+	}
+
+	public static void cancel(MinecraftClient client) {
+		ReplayExporter exporter = active;
+		if (exporter != null) {
+			exporter.cancelled = true;
+			steppingFrame = false;
+			exporter.finish(false);
+		}
+	}
+
+	public static ExportProgress progress() {
+		ReplayExporter exporter = active;
+		return exporter == null ? ExportProgress.IDLE : exporter.snapshotProgress();
+	}
+
+	/**
+	 * Captures a sound into the offline game-audio mixer during export and returns {@code true}
+	 * to mute live OpenAL playback while rendering.
+	 */
+	public static boolean onSoundPlayed(MinecraftClient client, SoundInstance sound) {
+		ReplayExporter exporter = active;
+		if (exporter == null) {
+			return false;
+		}
+		exporter.handleSoundPlayed(client, sound);
+		return true;
+	}
+
+	private void handleSoundPlayed(MinecraftClient client, SoundInstance sound) {
+		if (audioMixer == null || !steppingFrame || armed || warmingUp || seekingCutGap
+				|| finishing || cancelled || sound == null) {
+			return;
+		}
+		double outTimeMs = (framesRendered * 1000.0) / settings.fps();
+		audioMixer.onSoundPlayed(client, sound, outTimeMs, (float) activeSegmentSpeed(), gameAudioVolume);
+	}
+
+	/** Called at the start of {@code MinecraftClient.render(Z)V} before RenderTickCounter advances. */
+	public static void onRenderStart(MinecraftClient client) {
+		ReplayExporter exporter = active;
+		if (exporter != null) {
+			exporter.beginFrame(client);
+		} else {
+			steppingFrame = false;
+		}
+	}
+
+	/** Called after {@code RenderTickCounter.Dynamic#beginRenderTick} returns. */
+	public static void onPostRenderTick(int ticks) {
+		ReplayExporter exporter = active;
+		if (exporter != null && ticks > 0 && !exporter.armed && !exporter.warmingUp && exporter.awaitingPostArmTick) {
+			exporter.awaitingPostArmTick = false;
+		}
+	}
+
+	/** Called from {@code GameRenderer.render} immediately after world + post-effects render, before GUI/HUD. */
+	public static void onWorldRendered(MinecraftClient client) {
+		ReplayExporter exporter = active;
+		if (exporter != null) {
+			exporter.captureWorldFrame(client);
+		}
+	}
+
+	/** Called at the tail of {@code MinecraftClient.render(Z)V}. */
+	public static void onRenderEnd(MinecraftClient client) {
+		steppingFrame = false;
+		ReplayExporter exporter = active;
+		if (exporter != null) {
+			exporter.endFrame(client);
+		}
+	}
+
+	private void beginFrame(MinecraftClient client) {
+		steppingFrame = false;
+		worldCapturedThisFrame = false;
+		if (finishing) {
+			return;
+		}
+		if (failure != null) {
+			finish(false);
+			return;
+		}
+
+		ReplayPlayback playback = ReplayManager.active();
+		if (playback == null) {
+			if (!armed) {
+				finish(true);
+			} else if (System.currentTimeMillis() - armedAt > START_TIMEOUT_MS) {
+				failure = "replay did not start";
+				finish(false);
+			}
+			return;
+		}
+
+		boolean screenBlocking = isScreenBlocking(client);
+
+		if (armed) {
+			if (System.currentTimeMillis() - armedAt > START_TIMEOUT_MS) {
+				failure = "replay world did not load in time";
+				finish(false);
+				return;
+			}
+			if (playback.failure() != null) {
+				failure = playback.failure().getMessage() == null
+						? playback.failure().getClass().getSimpleName()
+						: playback.failure().getMessage();
+				finish(false);
+				return;
+			}
+			if (client.world == null || client.player == null
+					|| screenBlocking || client.getOverlay() != null) {
+				if (client.getOverlay() == null && !(client.currentScreen instanceof GameMenuScreen)) {
+					long nowMs = System.currentTimeMillis();
+					if (nowMs - lastArmedPumpMs >= 50L) {
+						lastArmedPumpMs = nowMs;
+						try {
+							playback.tick();
+						} catch (Throwable t) {
+							LOGGER.error("replay boot tick failed", t);
+							failure = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+							finish(false);
+						}
+					}
+				}
+				return;
+			}
+			armed = false;
+			warmingUp = true;
+			warmupStartedAt = System.currentTimeMillis();
+			warmupFrames = 0;
+			playback.setExternalClock(true);
+
+			long playbackDur = playback.durationMs();
+			if (segments.isEmpty() && playbackDur > 0) {
+				ReplayProject activeProj = project != null ? project : ReplayManager.activeProject();
+				segments = new ArrayList<>(resolveSegments(
+						activeProj, settings, playbackDur, headerClipStartMs, headerClipEndMs));
+				estimatedTotalFrames = estimateTotalFrames(segments, settings.fps());
+				segmentIndex = 0;
+			}
+			long segStart = (segmentIndex >= 0 && segmentIndex < segments.size())
+					? segments.get(segmentIndex).startMs()
+					: Math.max(0L, settings.inMs());
+			currentTimeMs = Math.max(segStart, playback.currentTimeMs());
+			client.options.hudHidden = !shouldShowHudInExport();
+		}
+
+		if (warmingUp) {
+			if (screenBlocking || client.world == null || client.player == null || client.getOverlay() != null) {
+				return;
+			}
+			try {
+				playback.stepDeterministicTo(currentTimeMs, client);
+				ReplayManager.applyFrameState(client, currentTimeMs);
+				steppingTickDelta = playback.deterministicTickDelta();
+				steppingDynamicDelta = 0.0f;
+			} catch (Throwable t) {
+				LOGGER.error("warmup step failed at {} ms", currentTimeMs, t);
+				failure = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+				finish(false);
+				return;
+			}
+
+			boolean chunkLoaded = client.world.getChunkManager().isChunkLoaded(
+					client.player.getBlockX() >> 4, client.player.getBlockZ() >> 4);
+			long warmupElapsed = System.currentTimeMillis() - warmupStartedAt;
+			if ((chunkLoaded && warmupFrames >= WARMUP_MIN_FRAMES) || warmupElapsed >= WARMUP_TIMEOUT_MS) {
+				warmingUp = false;
+				awaitingPostArmTick = true;
+				renderStartWallMs = System.currentTimeMillis();
+				return;
+			}
+			steppingFrame = true;
+			return;
+		}
+
+		if (awaitingPostArmTick || screenBlocking || client.getOverlay() != null) {
+			return;
+		}
+
+		boolean jumpedCutGap = false;
+		while (segmentIndex < segments.size() && currentTimeMs >= segments.get(segmentIndex).endMs()) {
+			long prevEnd = segments.get(segmentIndex).endMs();
+			segmentIndex++;
+			if (segmentIndex < segments.size()) {
+				ReplayProject.ClipSegment nextSeg = segments.get(segmentIndex);
+				Path nextFile = resolveSegmentFile(nextSeg, primaryReplayFile);
+				boolean switchingFile = !samePath(nextFile, activeClipFile);
+				boolean needsReopen = switchingFile || nextSeg.startMs() < currentTimeMs;
+				if (needsReopen) {
+					activeClipFile = nextFile;
+					currentTimeMs = nextSeg.startMs();
+					armed = true;
+					warmingUp = false;
+					awaitingPostArmTick = false;
+					armedAt = System.currentTimeMillis();
+					ReplayManager.forcePlayProjectAt(client, nextFile, project, nextSeg.startMs());
+					return;
+				}
+				if (nextSeg.startMs() > prevEnd + 1L) {
+					jumpedCutGap = true;
+				}
+				currentTimeMs = Math.max(currentTimeMs, nextSeg.startMs());
+			}
+		}
+
+		if (segmentIndex >= segments.size() || (playback.ended() && framesRendered > 0)) {
+			finish(true);
+			return;
+		}
+
+		try {
+			if (jumpedCutGap) {
+				seekingCutGap = true;
+				try {
+					playback.seekTo(Math.round(currentTimeMs));
+					ReplayManager.clearTransientVisualsAndAudio(client);
+				} finally {
+					seekingCutGap = false;
+				}
+			}
+			steppingFrame = true;
+			boolean stepped = playback.stepDeterministicTo(currentTimeMs, client);
+			if (!stepped && framesRendered > 0) {
+				steppingFrame = false;
+				finish(true);
+				return;
+			}
+			ReplayManager.applyFrameState(client, currentTimeMs);
+			steppingTickDelta = playback.deterministicTickDelta();
+			double stepMs = (1000.0 / settings.fps()) * activeSegmentSpeed();
+			steppingDynamicDelta = (float) (stepMs / 50.0);
+		} catch (Throwable t) {
+			steppingFrame = false;
+			LOGGER.error("deterministic step failed at {} ms", currentTimeMs, t);
+			failure = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+			finish(false);
+		}
+	}
+
+	private void captureWorldFrame(MinecraftClient client) {
+		if (!steppingFrame || finishing || cancelled || isScreenBlocking(client)
+				|| client.world == null || client.getOverlay() != null) {
+			return;
+		}
+		if (warmingUp) {
+			warmupFrames++;
+			return;
+		}
+		try {
+			readback.capture(client.getFramebuffer(), this::enqueueFrame);
+			worldCapturedThisFrame = true;
+			framesRendered++;
+			currentTimeMs += (1000.0 / settings.fps()) * activeSegmentSpeed();
+		} catch (Throwable t) {
+			LOGGER.error("framebuffer readback failed at frame {}", framesRendered, t);
+			failure = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+			steppingFrame = false;
+		}
+	}
+
+	private void endFrame(MinecraftClient client) {
+		if (finishing) {
+			return;
+		}
+		if (failure != null) {
+			finish(false);
+			return;
+		}
+		if (!armed && !warmingUp && !worldCapturedThisFrame && !isScreenBlocking(client)
+				&& segmentIndex >= segments.size()) {
+			finish(true);
+			return;
+		}
+		updateTitle();
+	}
+
+	private static Path resolveSegmentFile(ReplayProject.ClipSegment seg, Path fallback) {
+		if (seg != null && seg.recordingFile() != null && !seg.recordingFile().isBlank()) {
+			Path resolved = ReplayFiles.resolveRecording(seg.recordingFile());
+			if (resolved != null) {
+				return resolved;
+			}
+		}
+		return fallback;
+	}
+
+	private static boolean samePath(Path a, Path b) {
+		if (a == null || b == null) {
+			return false;
+		}
+		return a.toAbsolutePath().normalize().equals(b.toAbsolutePath().normalize());
+	}
+
+	private static boolean isScreenBlocking(MinecraftClient client) {
+		return client.currentScreen != null && !ReplayGuiController.isReplayedScreen(client.currentScreen);
+	}
+
+	private double activeSegmentSpeed() {
+		if (segmentIndex >= 0 && segmentIndex < segments.size()) {
+			double segSpeed = clampSpeed(segments.get(segmentIndex).speed());
+			if (Math.abs(segSpeed - 1.0) > 1e-4) {
+				return segSpeed;
+			}
+		}
+		return 1.0;
+	}
+
+	private void enqueueFrame(byte[] rgbaBytes) {
+		if (finishing || cancelled) {
+			readback.recycleBuffer(rgbaBytes);
+			return;
+		}
+		try {
+			while (!finishing && !cancelled && failure == null) {
+				if (queue.offer(rgbaBytes, 100, TimeUnit.MILLISECONDS)) {
+					return;
+				}
+			}
+			readback.recycleBuffer(rgbaBytes);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			readback.recycleBuffer(rgbaBytes);
+			failure = "export interrupted";
+		}
+	}
+
+	private void writeLoop() {
+		try (OutputStream stdin = process.getOutputStream()) {
+			while (true) {
+				byte[] data = queue.take();
+				if (data == POISON) {
+					break;
+				}
+				try {
+					stdin.write(data);
+					framesWritten++;
+				} finally {
+					readback.recycleBuffer(data);
+				}
+			}
+			stdin.flush();
+		} catch (Exception e) {
+			if (!finishing && !cancelled) {
+				failure = "ffmpeg pipe failed: " + e.getMessage();
+			}
+			LOGGER.warn("export writer stopped", e);
+		}
+	}
+
+	private void drainStderr() {
+		try (BufferedReader reader = new BufferedReader(
+				new InputStreamReader(process.getErrorStream(), StandardCharsets.UTF_8))) {
+			String line;
+			while ((line = reader.readLine()) != null) {
+				synchronized (stderrTail) {
+					if (stderrTail.size() >= STDERR_TAIL_LIMIT) {
+						stderrTail.removeFirst();
+					}
+					stderrTail.addLast(line);
+				}
+			}
+		} catch (IOException ignored) {
+			// process closed
+		}
+	}
+
+	private void finish(boolean drainGpu) {
+		if (finishing) {
+			return;
+		}
+		finishing = true;
+		steppingFrame = false;
+
+		if (drainGpu && !cancelled && failure == null) {
+			try {
+				readback.drain(this::enqueueFrame);
+			} catch (Throwable t) {
+				LOGGER.warn("error draining final PBO frames", t);
+			}
+		}
+		readback.close();
+
+		try {
+			while (!queue.offer(POISON, 100, TimeUnit.MILLISECONDS)) {
+				byte[] dropped = queue.poll();
+				if (dropped == null && !writer.isAlive()) {
+					break;
+				}
+			}
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
+
+		try {
+			writer.join(FINISH_TIMEOUT_MS);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
+
+		int exit = -1;
+		try {
+			if (!process.waitFor(FINISH_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+				process.destroyForcibly();
+				failure = failure == null ? "ffmpeg timed out" : failure;
+			} else {
+				exit = process.exitValue();
+			}
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
+		try {
+			stderrDrainer.join(1000);
+		} catch (InterruptedException ignored) {
+			Thread.currentThread().interrupt();
+		}
+
+		long elapsedMs = Math.max(0L, System.currentTimeMillis() - renderStartWallMs);
+		cleanup();
+
+		if (cancelled) {
+			if (!videoOnlyOutput.equals(output)) {
+				deleteQuietly(videoOnlyOutput);
+			}
+			deleteQuietly(gameAudioWav);
+			deleteQuietly(output);
+			deleteQuietly(logFile);
+			message(client, Text.translatable("moment.export.cancelled"));
+			return;
+		}
+
+		if (failure != null || exit != 0) {
+			if (!videoOnlyOutput.equals(output)) {
+				deleteQuietly(videoOnlyOutput);
+			}
+			deleteQuietly(gameAudioWav);
+			String tail = writeFailureLog(exit);
+			String reason = failure != null ? failure : (tail.isEmpty() ? "ffmpeg exit " + exit : tail);
+			LOGGER.error("export failed ({}): {}", exit, reason);
+			message(client, Text.translatable("moment.export.failed", reason));
+			return;
+		}
+
+		double videoSeconds = framesWritten / (double) settings.fps();
+		if (!videoOnlyOutput.equals(output)) {
+			String muxFailure = muxAudioTracks(Math.round(videoSeconds * 1000.0));
+			deleteQuietly(videoOnlyOutput);
+			deleteQuietly(gameAudioWav);
+			if (muxFailure != null) {
+				String tail = writeFailureLog(-1);
+				String reason = tail.isEmpty() ? muxFailure : muxFailure + ": " + tail;
+				LOGGER.error("audio mux failed: {}", reason);
+				message(client, Text.translatable("moment.export.failed", reason));
+				return;
+			}
+		}
+
+		deleteQuietly(logFile);
+		message(client, Text.translatable("moment.export.done", output.getFileName().toString(),
+				String.format(Locale.ROOT, "%.1f", videoSeconds)));
+
+		if (shouldShowCompletionScreen()) {
+			client.setScreen(new ExportCompleteScreen(
+					new TitleScreen(), output, framesWritten, videoSeconds, elapsedMs, resolvedEncoder));
+		}
+	}
+
+	private String muxAudioTracks(long videoDurationMs) {
+		boolean hasGameAudio = audioMixer != null && audioMixer.hasAudio() && gameAudioVolume > 0.01f;
+		boolean hasMusic = audioTrack != null;
+		try {
+			if (!hasGameAudio && !hasMusic) {
+				Files.move(videoOnlyOutput, output, StandardCopyOption.REPLACE_EXISTING);
+				return null;
+			}
+			if (hasGameAudio) {
+				audioMixer.writeWav(gameAudioWav, videoDurationMs);
+			}
+			List<String> muxCmd = EncoderProber.buildAudioMuxCommand(
+					ffmpegExecutable,
+					videoOnlyOutput,
+					hasGameAudio ? gameAudioWav : null,
+					audioTrack,
+					output,
+					settings.container(),
+					settings.fastStart(),
+					settings.fragmentedPreview()
+			);
+			Process mux = new ProcessBuilder(muxCmd)
+					.redirectErrorStream(true)
+					.start();
+			try (BufferedReader reader = new BufferedReader(
+					new InputStreamReader(mux.getInputStream(), StandardCharsets.UTF_8))) {
+				String line;
+				while ((line = reader.readLine()) != null) {
+					synchronized (stderrTail) {
+						if (stderrTail.size() >= STDERR_TAIL_LIMIT) {
+							stderrTail.removeFirst();
+						}
+						stderrTail.addLast(line);
+					}
+				}
+			}
+			if (!mux.waitFor(FINISH_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+				mux.destroyForcibly();
+				return "audio mux timed out";
+			}
+			if (mux.exitValue() != 0) {
+				return "audio mux exit " + mux.exitValue();
+			}
+			return null;
+		} catch (Exception e) {
+			if (e instanceof InterruptedException) {
+				Thread.currentThread().interrupt();
+			}
+			return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+		}
+	}
+
+	private String writeFailureLog(int exit) {
+		StringBuilder sb = new StringBuilder();
+		String lastLine = "";
+		synchronized (stderrTail) {
+			for (String line : stderrTail) {
+				sb.append(line).append(System.lineSeparator());
+				lastLine = line;
+			}
+		}
+		try {
+			if (sb.length() > 0) {
+				Files.writeString(logFile, sb.toString(), StandardCharsets.UTF_8);
+			}
+		} catch (IOException ignored) {
+			// best effort log write
+		}
+		if (!lastLine.isBlank()) {
+			return lastLine;
+		}
+		return exit != 0 ? "ffmpeg exit " + exit : "";
+	}
+
+	private void cleanup() {
+		active = null;
+		steppingFrame = false;
+		client.options.hudHidden = hudWasHidden;
+		client.options.getEnableVsync().setValue(vsyncWasEnabled);
+		client.getWindow().setVsync(vsyncWasEnabled);
+		client.options.getMaxFps().setValue(previousMaxFps);
+		client.options.pauseOnLostFocus = pauseOnLostFocusWasEnabled;
+		ReplayPlayback playback = ReplayManager.active();
+		if (playback != null) {
+			playback.setExternalClock(false);
+		}
+		ReplayManager.stopPlayback(client);
+		client.updateWindowTitle();
+	}
+
+	private static boolean shouldShowCompletionScreen() {
+		return System.getProperty("fabric.client.gametest") == null
+				&& System.getenv("MOMENT_SELFTEST") == null;
+	}
+
+	private ExportProgress snapshotProgress() {
+		long estTotal = estimatedTotalFrames;
+		double pct = estTotal > 0 ? Math.min(100.0, framesRendered * 100.0 / estTotal) : 0.0;
+		long elapsed = Math.max(0L, System.currentTimeMillis() - renderStartWallMs);
+		double effFps = elapsed > 250 ? framesRendered * 1000.0 / elapsed : 0.0;
+		long etaMs = -1L;
+		if (estTotal > 0 && framesRendered >= 5 && elapsed > 500 && framesRendered < estTotal) {
+			double remainingFrames = estTotal - framesRendered;
+			etaMs = Math.round(remainingFrames * (elapsed / (double) framesRendered));
+		}
+		String phase = armed ? "loading" : (warmingUp ? "warming_up" : (finishing ? "finalizing" : "rendering"));
+		return new ExportProgress(
+				true, finishing, cancelled, framesRendered, framesWritten, estTotal,
+				pct, elapsed, etaMs, effFps, resolvedEncoder, output, phase, failure
+		);
+	}
+
+	private void updateTitle() {
+		long now = System.currentTimeMillis();
+		if (now - lastTitleUpdate < 500) {
+			return;
+		}
+		lastTitleUpdate = now;
+		ExportProgress p = snapshotProgress();
+		client.getWindow().setTitle(String.format(Locale.ROOT,
+				"Moment · rendering %.0f%% (%d/%d)", p.percent(), p.framesRendered(), p.estimatedTotalFrames()));
+	}
+
+	private static void deleteQuietly(Path file) {
+		if (file == null) {
+			return;
+		}
+		try {
+			Files.deleteIfExists(file);
+		} catch (IOException ignored) {
+			// best effort cleanup
+		}
+	}
+
+	private static void message(MinecraftClient client, Text text) {
+		if (isRunning() || client == null || client.inGameHud == null) {
+			return;
+		}
+		client.inGameHud.getChatHud().addMessage(Text.literal("[Moment] ").append(text));
+	}
+
+	private static Path outputFor(Path replayFile, String container) {
+		String name = replayFile.getFileName().toString();
+		int dot = name.lastIndexOf('.');
+		if (dot > 0) {
+			name = name.substring(0, dot);
+		}
+		String ext = "mkv".equalsIgnoreCase(container) ? ".mkv" : ".mp4";
+		Path dir = FabricLoader.getInstance().getGameDir().resolve("moment").resolve("renders");
+		return dir.resolve(name + "-" + Instant.now().getEpochSecond() + ext);
+	}
+
+	private record ReplaySummary(String replayId, long durationMs, long clipStartMs, long clipEndMs) {
+	}
+
+	private static ReplaySummary summarize(Path replayFile) {
+		try (MomentReader reader = new MomentReader(replayFile)) {
+			MomentFormat.HeaderInfo header = reader.header();
+			String fileName = replayFile.getFileName().toString();
+			String id = header.replayId() == null || header.replayId().isBlank()
+					? "legacy-" + header.createdEpochUtc() + "-" + fileName.hashCode()
+					: header.replayId();
+			return new ReplaySummary(id, reader.durationMs(), header.clipStartMs(), header.clipEndMs());
+		} catch (IOException e) {
+			return new ReplaySummary("", 0L, 0L, -1L);
+		}
+	}
+}
