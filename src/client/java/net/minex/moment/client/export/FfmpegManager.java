@@ -268,13 +268,38 @@ public final class FfmpegManager {
 		if (!custom.isBlank()) {
 			addPathCandidate(candidates, Path.of(custom), exeName, "Custom Path");
 		}
-		// only check PATH and our own gameDir/moment/ffmpeg folder; never scan arbitrary system drives
-		candidates.add(new Candidate(exeName, "PATH"));
+		candidates.add(new Candidate(exeName, "PATH", false));
+
 		Path base = gameDir().resolve("moment");
-		candidates.add(new Candidate(base.resolve("ffmpeg").resolve("bin").resolve(exeName).toString(), "Moment Managed"));
-		candidates.add(new Candidate(base.resolve("ffmpeg").resolve(exeName).toString(), "Moment Local"));
+		addFileCandidate(candidates, base.resolve("ffmpeg").resolve("bin").resolve(exeName), "Moment Managed");
+		addFileCandidate(candidates, base.resolve("ffmpeg").resolve(exeName), "Moment Local");
+
+		if (windows) {
+			addFileCandidate(candidates, Path.of("C:\\ffmpeg\\bin\\ffmpeg.exe"), "System C:\\ffmpeg");
+			addFileCandidate(candidates, Path.of("C:\\ffmpeg\\ffmpeg.exe"), "System C:\\ffmpeg");
+			addFileCandidate(candidates, Path.of("C:\\Program Files\\ffmpeg\\bin\\ffmpeg.exe"), "Program Files");
+			String localAppData = System.getenv("LOCALAPPDATA");
+			if (localAppData != null && !localAppData.isBlank()) {
+				addFileCandidate(candidates, Path.of(localAppData, "Microsoft", "WinGet", "Links", "ffmpeg.exe"), "WinGet");
+			}
+			String userHome = System.getProperty("user.home", "");
+			if (!userHome.isBlank()) {
+				addFileCandidate(candidates, Path.of(userHome, "scoop", "shims", "ffmpeg.exe"), "Scoop");
+			}
+			addFileCandidate(candidates, Path.of("C:\\ProgramData\\chocolatey\\bin\\ffmpeg.exe"), "Chocolatey");
+		} else if (isMac()) {
+			addFileCandidate(candidates, Path.of("/opt/homebrew/bin/ffmpeg"), "Homebrew");
+			addFileCandidate(candidates, Path.of("/usr/local/bin/ffmpeg"), "Homebrew");
+		} else {
+			addFileCandidate(candidates, Path.of("/usr/bin/ffmpeg"), "System");
+			addFileCandidate(candidates, Path.of("/usr/local/bin/ffmpeg"), "System");
+			addFileCandidate(candidates, Path.of("/snap/bin/ffmpeg"), "Snap");
+		}
 
 		for (Candidate c : candidates) {
+			if (c.requireExistingFile() && !Files.isRegularFile(Path.of(c.executable()))) {
+				continue;
+			}
 			Status probed = probeCandidate(c.executable(), c.sourceLabel());
 			if (probed.installed()) {
 				return probed;
@@ -283,12 +308,16 @@ public final class FfmpegManager {
 		return Status.MISSING;
 	}
 
+	private static void addFileCandidate(List<Candidate> out, Path path, String label) {
+		out.add(new Candidate(path.toString(), label, true));
+	}
+
 	private static void addPathCandidate(List<Candidate> out, Path path, String exeName, String label) {
 		if (Files.isDirectory(path)) {
-			out.add(new Candidate(path.resolve(exeName).toString(), label));
-			out.add(new Candidate(path.resolve("bin").resolve(exeName).toString(), label));
+			out.add(new Candidate(path.resolve(exeName).toString(), label, true));
+			out.add(new Candidate(path.resolve("bin").resolve(exeName).toString(), label, true));
 		} else {
-			out.add(new Candidate(path.toString(), label));
+			out.add(new Candidate(path.toString(), label, false));
 		}
 	}
 
@@ -347,6 +376,10 @@ public final class FfmpegManager {
 		return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
 	}
 
+	private static boolean isMac() {
+		return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("mac");
+	}
+
 	private static Path gameDir() {
 		try {
 			return FabricLoader.getInstance().getGameDir();
@@ -355,6 +388,6 @@ public final class FfmpegManager {
 		}
 	}
 
-	private record Candidate(String executable, String sourceLabel) {
+	private record Candidate(String executable, String sourceLabel, boolean requireExistingFile) {
 	}
 }
