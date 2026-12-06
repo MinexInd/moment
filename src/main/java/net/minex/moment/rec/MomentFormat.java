@@ -254,7 +254,7 @@ public final class MomentFormat {
 				while (j < n && json.charAt(j) != ',' && json.charAt(j) != '}') {
 					j++;
 				}
-				fields.put(key, json.substring(i, j).trim());
+				fields.put(key, json.substring(Math.min(i, n), j).trim());
 				i = j;
 			}
 		}
@@ -680,6 +680,9 @@ public final class MomentFormat {
 
 	static byte[] decompressPayload(byte alg, byte[] compressed, String context) throws IOException {
 		if (alg == ALG_ZSTD) {
+			if (compressed.length == 0) {
+				throw new IOException("empty zstd payload in " + context);
+			}
 			long size = Zstd.getFrameContentSize(compressed);
 			if (size < 0 || size > 512L * 1024 * 1024) {
 				throw new IOException("bad zstd frame content size in " + context);

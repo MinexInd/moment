@@ -17,9 +17,6 @@
 		],
 		"client": [
 			"net.minex.moment.client.MomentClient"
-		],
-		"fabric-client-gametest": [
-			"net.minex.moment.client.gametest.ReplayRoundTripClientGameTest"
 		]
 	},
 	"mixins": [

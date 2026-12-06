@@ -74,7 +74,12 @@ public final class MomentReader implements Closeable {
 		}
 		byte[] json = new byte[jsonLen];
 		readFully(json, 8);
-		header = MomentFormat.fromJson(new String(json, java.nio.charset.StandardCharsets.UTF_8));
+		try {
+			header = MomentFormat.fromJson(new String(json, java.nio.charset.StandardCharsets.UTF_8));
+		} catch (RuntimeException e) {
+			channel.close();
+			throw new IOException("malformed recording header JSON", e);
+		}
 
 		long footerStart = fileLen - FOOTER_LEN;
 		boolean footerValid = false;
@@ -95,7 +100,12 @@ public final class MomentReader implements Closeable {
 					crc.update(idxBytes);
 					if ((int) crc.getValue() == expectedCrc && idxLen >= 3
 							&& idxBytes[0] == 'I' && idxBytes[1] == 'D' && idxBytes[2] == 'X') {
-						parseIndex(new ByteReader(idxBytes));
+						try {
+							parseIndex(new ByteReader(idxBytes));
+						} catch (RuntimeException e) {
+							channel.close();
+							throw new IOException("malformed recording index", e);
+						}
 						footerValid = true;
 					}
 				}
