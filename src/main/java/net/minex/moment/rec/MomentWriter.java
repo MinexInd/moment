@@ -46,9 +46,10 @@ import java.util.zip.Deflater;
  */
 public final class MomentWriter implements Closeable {
 	public static final int QUEUE_CAPACITY = 65_536;
-	private static final long SEGMENT_FLUSH_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(12);
-	private static final int SEGMENT_TIME_FLUSH_MIN_BYTES = 32 * 1024;
-	private static final long PLR_SIDECAR_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(45);
+	// keep the unflushed window small: a hard kill loses at most this much tail
+	private static final long SEGMENT_FLUSH_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(4);
+	private static final int SEGMENT_TIME_FLUSH_MIN_BYTES = 4 * 1024;
+	private static final long PLR_SIDECAR_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(10);
 
 	private final Path file;
 	private final Path bookmarkSidecar;

@@ -64,7 +64,7 @@ public final class CaptureSession implements AutoCloseable {
 	private final MomentWriter writer;
 	private final LongSupplier nanoClock;
 	private final Executor ioExecutor;
-	private final Object ownerChannel;
+	private volatile Object ownerChannel;
 	private final long startNanos;
 	private final long createdEpochUtc;
 	private final boolean playable;
@@ -277,10 +277,17 @@ public final class CaptureSession implements AutoCloseable {
 	 * feeding packets into or closing the active gameplay capture session.
 	 */
 	public boolean matchesOwner(Object channel) {
-		if (this.ownerChannel == null) {
+		Object owner = this.ownerChannel;
+		if (owner == null) {
 			return channel == null;
 		}
-		return this.ownerChannel == channel;
+		return owner == channel;
+	}
+
+	void bindOwnerChannelIfMissing(Object channel) {
+		if (channel != null && this.ownerChannel == null) {
+			this.ownerChannel = channel;
+		}
 	}
 
 	public boolean isShadowOnly() {
@@ -313,6 +320,9 @@ public final class CaptureSession implements AutoCloseable {
 			this.recordingActive = true;
 			this.shadowOnly = false;
 			if (markMs > 0L) {
+				MomentFormat.HeaderInfo clipHeader = this.headerInfo.withClip("clip", markMs, -1L);
+				this.headerInfo = clipHeader;
+				writer.updateHeader(clipHeader);
 				writer.addBookmark(new MomentFormat.Bookmark(markMs, "Clip Start", "clip_start"));
 			}
 			return true;

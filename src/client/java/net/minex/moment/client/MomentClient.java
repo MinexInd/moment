@@ -8,6 +8,7 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallba
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
@@ -27,6 +28,7 @@ import net.minecraft.client.util.InputUtil;
 import net.minecraft.registry.DynamicRegistryManager;
 import net.minecraft.server.integrated.IntegratedServer;
 import net.minecraft.text.Text;
+import net.minecraft.util.Util;
 import net.minex.moment.capture.CaptureConfig;
 import net.minex.moment.capture.CaptureContextProvider;
 import net.minex.moment.capture.CaptureHealth;
@@ -132,7 +134,16 @@ public class MomentClient implements ClientModInitializer {
 		loadSettings();
 		ClientboundCapture.setConfig(settings.toCaptureConfig());
 		ClientboundCapture.setContextProvider(() -> currentContext(MinecraftClient.getInstance()));
-		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> ClientboundCapture.onClientStopping());
+		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+			ReplayManager.restoreOnShutdown(client);
+			ClientboundCapture.onClientStopping();
+		});
+		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+			if (!ReplayManager.isActive()) {
+				ClientboundCapture.onWorldDisconnect();
+			}
+		});
+		Util.getIoWorkerExecutor().execute(ClientboundCapture::recoverOrphanedRecordingsOnce);
 
 		recordKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
 				"key.moment.toggle", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F7, KeyBinding.Category.MISC));

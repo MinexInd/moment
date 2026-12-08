@@ -4,6 +4,7 @@ import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPipeline;
 import net.minecraft.network.ClientConnection;
+import net.minecraft.network.DisconnectionInfo;
 import net.minecraft.network.NetworkPhase;
 import net.minecraft.network.NetworkSide;
 import net.minecraft.network.handler.PacketSizeLogger;
@@ -59,6 +60,27 @@ public abstract class ClientConnectionMixin {
 			moment$ensureTeeBeforeDecoder(this.channel.pipeline());
 		}
 		ClientboundCapture.onListenerTransition(phase, this.channel);
+	}
+
+	@Inject(method = "channelActive", at = @At("TAIL"))
+	private void moment$onChannelActive(ChannelHandlerContext context, CallbackInfo info) {
+		if (this instanceof ReplayLink || this.side != NetworkSide.CLIENTBOUND) {
+			return;
+		}
+		Channel ch = this.channel != null ? this.channel : context.channel();
+		if (ch != null) {
+			ClientboundCapture.bindOwnerChannelIfMissing(ch);
+		}
+	}
+
+	@Inject(method = "disconnect(Lnet/minecraft/network/DisconnectionInfo;)V", at = @At("HEAD"))
+	private void moment$onDisconnect(DisconnectionInfo info, CallbackInfo ci) {
+		if (this instanceof ReplayLink || this.side != NetworkSide.CLIENTBOUND) {
+			return;
+		}
+		if (this.channel != null) {
+			ClientboundCapture.onConnectionClosed(this.channel);
+		}
 	}
 
 	@Inject(method = "channelInactive", at = @At("TAIL"))

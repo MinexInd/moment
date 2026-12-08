@@ -332,6 +332,22 @@ public final class ClientboundCapture {
 		awaitPendingCloses(15_000L);
 	}
 
+	public static void bindOwnerChannelIfMissing(Object channel) {
+		CaptureSession session = ACTIVE.get();
+		if (session != null && channel != null) {
+			session.bindOwnerChannelIfMissing(channel);
+		}
+	}
+
+	// Called from ClientPlayConnectionEvents.DISCONNECT while client.world is still non-null for accurate metadata.
+	public static void onWorldDisconnect() {
+		CaptureSession session = ACTIVE.getAndSet(null);
+		if (session != null) {
+			session.refreshContext(readContext());
+			closeSessionAsync(session);
+		}
+	}
+
 	// finalize off the Netty EventLoop so compression and fsync don't stall I/O threads
 	public static void onConnectionClosed(Object ownerChannel) {
 		CaptureSession session = ACTIVE.get();
@@ -496,6 +512,10 @@ public final class ClientboundCapture {
 				Files.deleteIfExists(plrSidecar);
 			} catch (IOException ignored) {
 			}
+		} catch (RuntimeException e) {
+			// Keep the file: an unchecked parse failure may still be recoverable by a later reader
+			// or a fixed build, and one bad orphan must not abort recovery of the rest.
+			CaptureLog.LOGGER.warn("skipping orphan recording {} that failed to parse; file kept", partFile.getFileName(), e);
 		}
 	}
 
