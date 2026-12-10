@@ -34,10 +34,13 @@ import java.util.Locale;
  * poses, item-use, cape state, smooth hand swings, and local client sounds.
  */
 public final class ReplayPlayerController {
-	private static final long STEADY_SAMPLE_NANOS = 16_000_000L; // 60 Hz steady
-	private static final long FAST_TURN_NANOS = 10_000_000L;     // 100 Hz on fast camera turns
-	private static final long HEARTBEAT_NANOS = 250_000_000L;    // 4 Hz idle heartbeat
-	private static final long MIN_SAMPLE_NANOS = 2_000_000L;
+	private static final EntityPose[] ENTITY_POSES = EntityPose.values();
+	private static final SoundCategory[] SOUND_CATEGORIES = SoundCategory.values();
+	private static final long STEADY_SAMPLE_NANOS = 8_000_000L;  // 125 Hz while moving or turning
+	private static final long FAST_TURN_NANOS = 4_000_000L;    // 250 Hz on fast flicks
+	private static final long HEARTBEAT_NANOS = 250_000_000L;  // 4 Hz when idle
+	private static final long MIN_SAMPLE_NANOS = 3_000_000L;
+	private static final long LOW_FPS_TICK_NANOS = 45_000_000L;
 
 	private static long lastSampleNanos;
 	private static int lastSlot = -1;
@@ -81,6 +84,7 @@ public final class ReplayPlayerController {
 	private static boolean hasPrevAnimPos;
 	private static boolean usingRecordedLimbs;
 	private static int lastSoundEventIdx = -1;
+	private static int lastSampleIndex = -1;
 	private static boolean soundCursorInitialized;
 	private static Vec3d legacyPinPos;
 	private static double replayTicksSinceAttack = 40.0;
@@ -169,6 +173,7 @@ public final class ReplayPlayerController {
 		hasPrevStepPos = false;
 		usingRecordedLimbs = false;
 		lastSoundEventIdx = -1;
+		lastSampleIndex = -1;
 		soundCursorInitialized = false;
 		legacyPinPos = null;
 		replayEquipMain = 1.0f;
@@ -189,6 +194,7 @@ public final class ReplayPlayerController {
 
 	public static void onSeek() {
 		pendingSeekReset = true;
+		lastSampleIndex = -1;
 	}
 
 	public static void onLiveHandSwing(Hand hand) {
@@ -217,6 +223,7 @@ public final class ReplayPlayerController {
 		hasPrevStepPos = false;
 		usingRecordedLimbs = false;
 		lastSoundEventIdx = -1;
+		lastSampleIndex = -1;
 		soundCursorInitialized = false;
 		legacyPinPos = null;
 		replayEquipMain = 1.0f;
@@ -494,16 +501,23 @@ public final class ReplayPlayerController {
 				|| flags != lastFlags
 				|| captureSwingSerial != lastSampleSwingSerial
 				|| Math.abs(equipMain - lastSampleEquipMain) > 0.10f
-				|| Math.abs(equipOff - lastSampleEquipOff) > 0.10f;
+				|| Math.abs(equipOff - lastSampleEquipOff) > 0.10f
+				|| player.getItemUseTime() != lastSampleItemUse
+				|| player.hurtTime != lastSampleHurtTime;
 		long elapsed = now - lastSampleNanos;
+		// at normal framerates render frames already sample at 125-250Hz; only force tick samples on state changes or <22fps
+		if (fromTick && !stateChanged && elapsed < LOW_FPS_TICK_NANOS) {
+			return;
+		}
 		if (!fromTick && elapsed < MIN_SAMPLE_NANOS && !stateChanged) {
 			return;
 		}
 
 		float yaw = player.getYaw();
 		float pitch = player.getPitch();
-		boolean fastTurn = Math.abs(MathHelper.wrapDegrees(yaw - lastSampleYaw)) > 1.5f
-				|| Math.abs(pitch - lastSamplePitch) > 1.5f;
+		float yawDelta = Math.abs(MathHelper.wrapDegrees(yaw - lastSampleYaw));
+		float pitchDelta = Math.abs(pitch - lastSamplePitch);
+		boolean fastTurn = yawDelta > 1.0f || pitchDelta > 1.0f;
 		// bypass frame-rate gating on ticks so 20Hz animations stay intact at low framerates
 		if (!fromTick && !stateChanged && !(fastTurn && elapsed >= FAST_TURN_NANOS) && elapsed < STEADY_SAMPLE_NANOS) {
 			return;
@@ -527,6 +541,8 @@ public final class ReplayPlayerController {
 		float vz = (float) vel.z;
 
 		boolean movedOrAnimated = stateChanged || fastTurn
+				|| yawDelta > 0.02f
+				|| pitchDelta > 0.02f
 				|| Math.abs(x - lastSampleX) > 1e-4
 				|| Math.abs(y - lastSampleY) > 1e-4
 				|| Math.abs(z - lastSampleZ) > 1e-4
@@ -584,7 +600,7 @@ public final class ReplayPlayerController {
 			return;
 		}
 		var player = client.player;
-		boolean paused = playback.isPaused() && !ReplayExporter.isExporting();
+		boolean paused = ReplayManager.isWorldFrozen();
 
 		List<MomentFormat.PlayerSample> samples = playback.playerSamples();
 		if (samples == null || samples.isEmpty()) {
@@ -619,8 +635,10 @@ public final class ReplayPlayerController {
 		}
 
 		double absMs = playback.absoluteStreamMs(replayTimeMs);
+		MomentFormat.PlayerSample sPrev = null;
 		MomentFormat.PlayerSample s0;
 		MomentFormat.PlayerSample s1;
+		MomentFormat.PlayerSample sNext = null;
 		double alpha;
 
 		if (absMs <= samples.getFirst().tRelMs() || samples.size() == 1) {
@@ -632,6 +650,13 @@ public final class ReplayPlayerController {
 		} else {
 			int idx = findSampleIndex(samples, absMs);
 			s0 = samples.get(idx);
+			int prevIdx = idx - 1;
+			while (prevIdx >= 0 && samples.get(prevIdx).tRelMs() >= s0.tRelMs()) {
+				prevIdx--;
+			}
+			if (prevIdx >= 0) {
+				sPrev = samples.get(prevIdx);
+			}
 			int nextIdx = idx + 1;
 			while (nextIdx < samples.size() && samples.get(nextIdx).tRelMs() <= s0.tRelMs()) {
 				nextIdx++;
@@ -641,6 +666,13 @@ public final class ReplayPlayerController {
 				alpha = 0.0;
 			} else {
 				s1 = samples.get(nextIdx);
+				int afterIdx = nextIdx + 1;
+				while (afterIdx < samples.size() && samples.get(afterIdx).tRelMs() <= s1.tRelMs()) {
+					afterIdx++;
+				}
+				if (afterIdx < samples.size()) {
+					sNext = samples.get(afterIdx);
+				}
 				long dtMs = s1.tRelMs() - s0.tRelMs();
 				alpha = dtMs <= 0L ? 0.0 : Math.max(0.0, Math.min(1.0, (absMs - s0.tRelMs()) / (double) dtMs));
 			}
@@ -653,13 +685,44 @@ public final class ReplayPlayerController {
 		boolean spatialTeleport = (dxSpan * dxSpan + dySpan * dySpan + dzSpan * dzSpan) > 144.0;
 		double posAlpha = spatialTeleport ? (alpha < 0.5 ? 0.0 : 1.0) : alpha;
 
-		double x = lerp(s0.x(), s1.x(), posAlpha);
-		double y = lerp(s0.y(), s1.y(), posAlpha);
-		double z = lerp(s0.z(), s1.z(), posAlpha);
-		float yaw = lerpAngleDeg(s0.yaw(), s1.yaw(), posAlpha);
-		float pitch = (float) lerp(s0.pitch(), s1.pitch(), posAlpha);
-		float headYaw = lerpAngleDeg(s0.headYaw(), s1.headYaw(), posAlpha);
-		float bodyYaw = lerpAngleDeg(s0.bodyYaw(), s1.bodyYaw(), posAlpha);
+		double x;
+		double y;
+		double z;
+		float yaw;
+		float pitch;
+		float headYaw;
+		float bodyYaw;
+		boolean canCubic = !spatialTeleport && s0 != s1 && (s1.tRelMs() - s0.tRelMs()) <= 120L;
+		if (canCubic) {
+			MomentFormat.PlayerSample pPrev = isContinuousNeighbor(sPrev, s0) ? sPrev : null;
+			MomentFormat.PlayerSample pNext = isContinuousNeighbor(s1, sNext) ? sNext : null;
+			long t0 = s0.tRelMs();
+			long t1 = s1.tRelMs();
+			long tPrev = pPrev != null ? pPrev.tRelMs() : t0;
+			long tNext = pNext != null ? pNext.tRelMs() : t1;
+			x = monotoneCubic(pPrev != null ? pPrev.x() : s0.x(), s0.x(), s1.x(), pNext != null ? pNext.x() : s1.x(),
+					pPrev != null, pNext != null, tPrev, t0, t1, tNext, alpha);
+			y = monotoneCubic(pPrev != null ? pPrev.y() : s0.y(), s0.y(), s1.y(), pNext != null ? pNext.y() : s1.y(),
+					pPrev != null, pNext != null, tPrev, t0, t1, tNext, alpha);
+			z = monotoneCubic(pPrev != null ? pPrev.z() : s0.z(), s0.z(), s1.z(), pNext != null ? pNext.z() : s1.z(),
+					pPrev != null, pNext != null, tPrev, t0, t1, tNext, alpha);
+			yaw = monotoneCubicAngle(pPrev != null ? pPrev.yaw() : s0.yaw(), s0.yaw(), s1.yaw(),
+					pNext != null ? pNext.yaw() : s1.yaw(), pPrev != null, pNext != null, tPrev, t0, t1, tNext, alpha);
+			pitch = (float) MathHelper.clamp(monotoneCubic(pPrev != null ? pPrev.pitch() : s0.pitch(), s0.pitch(), s1.pitch(),
+					pNext != null ? pNext.pitch() : s1.pitch(), pPrev != null, pNext != null, tPrev, t0, t1, tNext, alpha), -90.0, 90.0);
+			headYaw = monotoneCubicAngle(pPrev != null ? pPrev.headYaw() : s0.headYaw(), s0.headYaw(), s1.headYaw(),
+					pNext != null ? pNext.headYaw() : s1.headYaw(), pPrev != null, pNext != null, tPrev, t0, t1, tNext, alpha);
+			bodyYaw = monotoneCubicAngle(pPrev != null ? pPrev.bodyYaw() : s0.bodyYaw(), s0.bodyYaw(), s1.bodyYaw(),
+					pNext != null ? pNext.bodyYaw() : s1.bodyYaw(), pPrev != null, pNext != null, tPrev, t0, t1, tNext, alpha);
+		} else {
+			x = lerp(s0.x(), s1.x(), posAlpha);
+			y = lerp(s0.y(), s1.y(), posAlpha);
+			z = lerp(s0.z(), s1.z(), posAlpha);
+			yaw = lerpAngleDeg(s0.yaw(), s1.yaw(), posAlpha);
+			pitch = (float) lerp(s0.pitch(), s1.pitch(), posAlpha);
+			headYaw = lerpAngleDeg(s0.headYaw(), s1.headYaw(), posAlpha);
+			bodyYaw = lerpAngleDeg(s0.bodyYaw(), s1.bodyYaw(), posAlpha);
+		}
 		float equipMain = MathHelper.clamp((float) lerp(s0.equipMain(), s1.equipMain(), alpha), 0.0f, 1.0f);
 		float equipOff = MathHelper.clamp((float) lerp(s0.equipOff(), s1.equipOff(), alpha), 0.0f, 1.0f);
 		replayEquipMain = equipMain;
@@ -710,12 +773,14 @@ public final class ReplayPlayerController {
 				player.lastRenderYaw = player.renderYaw;
 				player.lastRenderPitch = player.renderPitch;
 			} else {
+				double dtSec = Math.max(0.0, Math.min(0.1, (absMs - lastAppliedAbsMs) / 1000.0));
+				float decay = (float) Math.exp(-dtSec * 22.0);
 				float dYaw = MathHelper.wrapDegrees(yaw - player.renderYaw);
 				float dPitch = MathHelper.clamp(pitch - player.renderPitch, -45.0f, 45.0f);
 				player.lastRenderYaw = player.renderYaw;
 				player.lastRenderPitch = player.renderPitch;
-				player.renderYaw = yaw - MathHelper.clamp(dYaw * 0.45f, -8.0f, 8.0f);
-				player.renderPitch = pitch - MathHelper.clamp(dPitch * 0.45f, -8.0f, 8.0f);
+				player.renderYaw = yaw - MathHelper.clamp(dYaw * decay, -8.0f, 8.0f);
+				player.renderPitch = pitch - MathHelper.clamp(dPitch * decay, -8.0f, 8.0f);
 			}
 
 			int slot = Math.max(0, Math.min(8, s0.selectedSlot()));
@@ -723,9 +788,8 @@ public final class ReplayPlayerController {
 				player.getInventory().setSelectedSlot(slot);
 			}
 
-			EntityPose[] poses = EntityPose.values();
-			int poseIdx = Math.max(0, Math.min(poses.length - 1, s0.poseOrdinal()));
-			player.setPose(poses[poseIdx]);
+			int poseIdx = Math.max(0, Math.min(ENTITY_POSES.length - 1, s0.poseOrdinal()));
+			player.setPose(ENTITY_POSES[poseIdx]);
 
 			player.setOnGround(onGround);
 			player.setSprinting((flags & MomentFormat.FLAG_SPRINTING) != 0);
@@ -894,6 +958,7 @@ public final class ReplayPlayerController {
 			// 20Hz replay-tick step for cape motion (ClientPlayerLikeState) and elytra wings (frozen on pause)
 			if (jump || lastReplayStepMs < 0.0 || absMs < lastReplayStepMs) {
 				snapCapeState(player.getState(), x, y, z, vx, vy, vz);
+				clearInventoryItemBobbing(player);
 				lastReplayStepMs = absMs;
 				prevStepX = x;
 				prevStepZ = z;
@@ -982,8 +1047,20 @@ public final class ReplayPlayerController {
 	}
 
 	private static int findSampleIndex(List<MomentFormat.PlayerSample> samples, double absMs) {
+		int maxIdx = samples.size() - 2;
+		int cached = lastSampleIndex;
+		if (cached >= 0 && cached <= maxIdx) {
+			if (absMs >= samples.get(cached).tRelMs() && absMs <= samples.get(cached + 1).tRelMs()) {
+				return cached;
+			}
+			int next = cached + 1;
+			if (next <= maxIdx && absMs >= samples.get(next).tRelMs() && absMs <= samples.get(next + 1).tRelMs()) {
+				lastSampleIndex = next;
+				return next;
+			}
+		}
 		int lo = 0;
-		int hi = samples.size() - 2;
+		int hi = maxIdx;
 		while (lo <= hi) {
 			int mid = (lo + hi) >>> 1;
 			long t0 = samples.get(mid).tRelMs();
@@ -993,10 +1070,13 @@ public final class ReplayPlayerController {
 			} else if (absMs > t1) {
 				lo = mid + 1;
 			} else {
+				lastSampleIndex = mid;
 				return mid;
 			}
 		}
-		return Math.max(0, Math.min(samples.size() - 2, lo));
+		int result = Math.max(0, Math.min(maxIdx, lo));
+		lastSampleIndex = result;
+		return result;
 	}
 
 	private static void replayLocalSounds(MinecraftClient client, ReplayPlayback playback, double absMs, boolean jump) {
@@ -1017,7 +1097,6 @@ public final class ReplayPlayerController {
 			lastSoundEventIdx = findEventIndexLe(events, absMs);
 			return;
 		}
-		SoundCategory[] categories = SoundCategory.values();
 		int played = 0;
 		while (lastSoundEventIdx + 1 < events.size()) {
 			MomentFormat.ClientEvent ev = events.get(lastSoundEventIdx + 1);
@@ -1042,7 +1121,7 @@ public final class ReplayPlayerController {
 			double sx = parts.length > 1 ? parseDoubleSafe(parts[1]) : 0.0;
 			double sy = parts.length > 2 ? parseDoubleSafe(parts[2]) : 0.0;
 			double sz = parts.length > 3 ? parseDoubleSafe(parts[3]) : 0.0;
-			SoundCategory cat = categories[Math.max(0, Math.min(categories.length - 1, ev.intArg()))];
+			SoundCategory cat = SOUND_CATEGORIES[Math.max(0, Math.min(SOUND_CATEGORIES.length - 1, ev.intArg()))];
 			boolean uiSound = cat == SoundCategory.UI;
 			client.getSoundManager().play(new PositionedSoundInstance(
 					id,
@@ -1177,6 +1256,97 @@ public final class ReplayPlayerController {
 			}
 		}
 		return false;
+	}
+
+	public static void tickInventoryItemAnimations(net.minecraft.client.network.ClientPlayerEntity player) {
+		var inv = player.getInventory();
+		for (int i = 0; i < inv.size(); i++) {
+			ItemStack stack = inv.getStack(i);
+			if (!stack.isEmpty() && stack.getBobbingAnimationTime() > 0) {
+				stack.setBobbingAnimationTime(stack.getBobbingAnimationTime() - 1);
+			}
+		}
+	}
+
+	private static void clearInventoryItemBobbing(net.minecraft.client.network.ClientPlayerEntity player) {
+		var inv = player.getInventory();
+		for (int i = 0; i < inv.size(); i++) {
+			ItemStack stack = inv.getStack(i);
+			if (!stack.isEmpty() && stack.getBobbingAnimationTime() > 0) {
+				stack.setBobbingAnimationTime(0);
+			}
+		}
+	}
+
+	private static boolean isContinuousNeighbor(MomentFormat.PlayerSample a, MomentFormat.PlayerSample b) {
+		if (a == null || b == null) {
+			return false;
+		}
+		long dt = b.tRelMs() - a.tRelMs();
+		if (dt <= 0L || dt > 120L) {
+			return false;
+		}
+		double dx = b.x() - a.x();
+		double dy = b.y() - a.y();
+		double dz = b.z() - a.z();
+		return (dx * dx + dy * dy + dz * dz) <= 144.0;
+	}
+
+	// Fritsch-Carlson monotone cubic Hermite: C1 smooth without overshoot at stops or corners
+	private static double monotoneCubic(
+			double pPrev, double p0, double p1, double pNext,
+			boolean hasPrev, boolean hasNext,
+			long tPrev, long t0, long t1, long tNext, double u) {
+		double dt = t1 - t0;
+		if (dt <= 0.0) {
+			return p0;
+		}
+		double dMid = (p1 - p0) / dt;
+		double m0;
+		if (hasPrev && t0 > tPrev) {
+			double dPrev = (p0 - pPrev) / (t0 - tPrev);
+			m0 = clampedSlope(dPrev, dMid);
+		} else {
+			m0 = dMid;
+		}
+		double m1;
+		if (hasNext && tNext > t1) {
+			double dNext = (pNext - p1) / (tNext - t1);
+			m1 = clampedSlope(dMid, dNext);
+		} else {
+			m1 = dMid;
+		}
+		double u2 = u * u;
+		double u3 = u2 * u;
+		double h00 = 2.0 * u3 - 3.0 * u2 + 1.0;
+		double h10 = u3 - 2.0 * u2 + u;
+		double h01 = -2.0 * u3 + 3.0 * u2;
+		double h11 = u3 - u2;
+		return h00 * p0 + h10 * (m0 * dt) + h01 * p1 + h11 * (m1 * dt);
+	}
+
+	private static double clampedSlope(double dA, double dB) {
+		if (dA == 0.0 || dB == 0.0 || (dA > 0.0) != (dB > 0.0)) {
+			return 0.0;
+		}
+		double avg = 0.5 * (dA + dB);
+		double limit = 2.5 * Math.min(Math.abs(dA), Math.abs(dB));
+		return Math.max(-limit, Math.min(limit, avg));
+	}
+
+	private static float monotoneCubicAngle(
+			float aPrev, float a0, float a1, float aNext,
+			boolean hasPrev, boolean hasNext,
+			long tPrev, long t0, long t1, long tNext, double u) {
+		double base = a0;
+		double p1 = base + wrapDeg(a1 - a0);
+		double pPrev = hasPrev ? base + wrapDeg(aPrev - a0) : base;
+		double pNext = hasNext ? p1 + wrapDeg(aNext - a1) : p1;
+		return (float) monotoneCubic(pPrev, base, p1, pNext, hasPrev, hasNext, tPrev, t0, t1, tNext, u);
+	}
+
+	private static double wrapDeg(double delta) {
+		return ((delta % 360.0) + 540.0) % 360.0 - 180.0;
 	}
 
 	private static float lerpAngleDeg(float a, float b, double t) {

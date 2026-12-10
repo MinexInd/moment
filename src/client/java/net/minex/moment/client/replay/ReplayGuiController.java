@@ -3,6 +3,7 @@ package net.minex.moment.client.replay;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.ChatScreen;
+import net.minecraft.client.gui.screen.DeathScreen;
 import net.minecraft.client.gui.screen.DisconnectedScreen;
 import net.minecraft.client.gui.screen.GameMenuScreen;
 import net.minecraft.client.gui.screen.Screen;
@@ -72,7 +73,8 @@ public final class ReplayGuiController {
 
 	public static void onReplayStop(MinecraftClient client) {
 		if (client != null && ((syntheticScreen != null && client.currentScreen == syntheticScreen)
-				|| (capturedContainerScreen != null && client.currentScreen == capturedContainerScreen))) {
+				|| (capturedContainerScreen != null && client.currentScreen == capturedContainerScreen)
+				|| client.currentScreen instanceof DeathScreen)) {
 			client.setScreen(null);
 		}
 		syntheticScreen = null;
@@ -252,7 +254,8 @@ public final class ReplayGuiController {
 				|| screen instanceof InventoryScreen
 				|| screen instanceof CreativeInventoryScreen
 				|| screen instanceof HandledScreen<?>
-				|| screen instanceof ChatScreen;
+				|| screen instanceof ChatScreen
+				|| screen instanceof DeathScreen;
 	}
 
 	/**
@@ -293,7 +296,7 @@ public final class ReplayGuiController {
 
 		// Keep inventory state chronologically synchronized before camera/overlay gating.
 		if (events != null && !events.isEmpty()) {
-			applyInventoryEventsUpTo(client, playback, absMs);
+			applyInventoryEventsUpTo(client, playback, playback.safeInventoryEventCeilingMs(absMs));
 		}
 
 		if (client.currentScreen instanceof GameMenuScreen) {
@@ -419,14 +422,19 @@ public final class ReplayGuiController {
 			if (desiredScreen.isEmpty()) {
 				if ((syntheticScreen != null && client.currentScreen == syntheticScreen)
 						|| (capturedContainerScreen != null && client.currentScreen == capturedContainerScreen)
-						|| client.currentScreen instanceof HandledScreen<?>) {
+						|| client.currentScreen instanceof HandledScreen<?>
+						|| client.currentScreen instanceof DeathScreen) {
 					client.setScreen(null);
 				}
 				syntheticScreen = null;
 				capturedContainerScreen = null;
+			} else if ("death".equals(desiredScreen) && client.currentScreen instanceof DeathScreen) {
+				// Keep vanilla's packet-opened DeathScreen so the recorded death message and score stay intact.
+				syntheticScreen = null;
 			} else if (client.currentScreen == null
 					|| client.currentScreen == syntheticScreen
-					|| client.currentScreen == capturedContainerScreen) {
+					|| client.currentScreen == capturedContainerScreen
+					|| client.currentScreen instanceof DeathScreen) {
 				Screen next = createReplayedScreen(client, desiredScreen, latestChatDraft);
 				if (next != null) {
 					syntheticScreen = (next == capturedContainerScreen) ? null : next;
@@ -487,6 +495,10 @@ public final class ReplayGuiController {
 		}
 		if ("chat".equals(kind)) {
 			return new ChatScreen(chatDraft == null ? "" : chatDraft, false);
+		}
+		if ("death".equals(kind)) {
+			boolean hardcore = client.world != null && client.world.getLevelProperties().isHardcore();
+			return new DeathScreen(net.minecraft.text.Text.empty(), hardcore, client.player);
 		}
 		if ("container".equals(kind) && capturedContainerScreen != null) {
 			return capturedContainerScreen;
@@ -667,6 +679,9 @@ public final class ReplayGuiController {
 		}
 		if (screen instanceof ChatScreen) {
 			return "chat";
+		}
+		if (screen instanceof DeathScreen) {
+			return "death";
 		}
 		if (screen instanceof HandledScreen<?>) {
 			return "container";

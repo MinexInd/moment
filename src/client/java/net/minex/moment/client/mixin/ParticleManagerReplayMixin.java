@@ -23,7 +23,7 @@ public class ParticleManagerReplayMixin {
 
 	@Inject(method = "addParticle(Lnet/minecraft/client/particle/Particle;)V", at = @At("HEAD"), cancellable = true)
 	private void moment$skipParticleObjDuringSeek(Particle particle, CallbackInfo ci) {
-		if (ReplayManager.isSeeking()) {
+		if (ReplayManager.isSeeking() || ReplayManager.isWorldFrozen()) {
 			ci.cancel();
 		}
 	}
@@ -37,7 +37,7 @@ public class ParticleManagerReplayMixin {
 			ParticleEffect parameters, double x, double y, double z,
 			double velocityX, double velocityY, double velocityZ,
 			CallbackInfoReturnable<Particle> cir) {
-		if (ReplayManager.isSeeking()) {
+		if (ReplayManager.isSeeking() || ReplayManager.isWorldFrozen()) {
 			cir.setReturnValue(null);
 		}
 	}
@@ -48,7 +48,7 @@ public class ParticleManagerReplayMixin {
 			cancellable = true
 	)
 	private void moment$skipEmitterDuringSeek(Entity entity, ParticleEffect parameters, CallbackInfo ci) {
-		if (ReplayManager.isSeeking()) {
+		if (ReplayManager.isSeeking() || ReplayManager.isWorldFrozen()) {
 			ci.cancel();
 		}
 	}
@@ -59,7 +59,7 @@ public class ParticleManagerReplayMixin {
 			cancellable = true
 	)
 	private void moment$skipTimedEmitterDuringSeek(Entity entity, ParticleEffect parameters, int maxAge, CallbackInfo ci) {
-		if (ReplayManager.isSeeking()) {
+		if (ReplayManager.isSeeking() || ReplayManager.isWorldFrozen()) {
 			ci.cancel();
 		}
 	}

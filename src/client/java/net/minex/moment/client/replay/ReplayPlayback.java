@@ -57,6 +57,11 @@ public final class ReplayPlayback {
 	private long lastWallNanos;
 	private boolean externalClock;
 	private float speed = 1.0f;
+	// Segment speeds are a project effect: cache the export timeline so the preview
+	// clock can apply the same timing as the exporter without per-frame allocation.
+	private ReplayProject cachedSpeedProject;
+	private long cachedSpeedClipEnd = Long.MIN_VALUE;
+	private List<ReplayProject.ClipSegment> cachedSpeedSegments;
 	private boolean paused;
 	private long lastFrameMs;
 	private long framesApplied;
@@ -138,9 +143,10 @@ public final class ReplayPlayback {
 		if (!stopped && !ended && !paused && !externalClock && !seeking && !ReplayManager.isMenuPaused()) {
 			double dtMs = Math.min(100.0, dtNanos / 1_000_000.0);
 			double duration = durationMs();
+			double advance = dtMs * speed * segmentSpeedAt(smoothTimeMs);
 			smoothTimeMs = duration > 0.0
-					? Math.min(duration, smoothTimeMs + dtMs * speed)
-					: smoothTimeMs + dtMs * speed;
+					? Math.min(duration, smoothTimeMs + advance)
+					: smoothTimeMs + advance;
 			currentTimeMs = smoothTimeMs;
 			playTicks = smoothTimeMs / 50.0;
 		}
@@ -150,6 +156,33 @@ public final class ReplayPlayback {
 	/** Resets the wall-clock anchor so the next rendered frame starts with zero elapsed delta. */
 	public void resetWallClock() {
 		this.lastWallNanos = System.nanoTime();
+	}
+
+	/** Call after a segment speed changes so the preview timeline is rebuilt. */
+	public void invalidateSegmentSpeedCache() {
+		this.cachedSpeedProject = null;
+	}
+
+	/** Playback speed of the project segment containing {@code srcMs} (1.0 when none). */
+	private double segmentSpeedAt(double srcMs) {
+		ReplayProject project = ReplayManager.activeProject();
+		if (project == null) {
+			return 1.0;
+		}
+		long clipEnd = clipEndMs();
+		if (project != cachedSpeedProject || clipEnd != cachedSpeedClipEnd) {
+			cachedSpeedProject = project;
+			cachedSpeedClipEnd = clipEnd;
+			cachedSpeedSegments = project.exportSegments(clipEnd);
+		}
+		if (cachedSpeedSegments != null) {
+			for (ReplayProject.ClipSegment seg : cachedSpeedSegments) {
+				if (srcMs >= seg.startMs() && srcMs < seg.endMs()) {
+					return seg.speed();
+				}
+			}
+		}
+		return 1.0;
 	}
 
 	/** Releases every play frame whose recorded time has arrived. Called once per client tick. */
@@ -243,12 +276,14 @@ public final class ReplayPlayback {
 				currentTimeMs = tickMs;
 				smoothTimeMs = tickMs;
 				playTicks = tickMs / 50.0;
-				// apply player & GUI state before ticking HUD/renderer so hotbar changes trigger tooltips on the right tick
 				ReplayPlayerController.applyAt(effectiveClient, this, tickMs);
 				ReplayGuiController.applyAt(effectiveClient, this, tickMs);
 
 				client.world.tick(() -> true);
 				client.world.tickEntities();
+				if (effectiveClient != null && effectiveClient.player != null) {
+					ReplayPlayerController.tickInventoryItemAnimations(effectiveClient.player);
+				}
 				if (client.particleManager != null) {
 					client.particleManager.tick();
 				}
@@ -277,6 +312,7 @@ public final class ReplayPlayback {
 		lastWallNanos = System.nanoTime();
 		playTicks = targetMs / 50.0;
 		ReplayPlayerController.applyAt(effectiveClient, this, targetMs);
+		ReplayGuiController.applyAt(effectiveClient, this, targetMs);
 		return !(duration <= 0.0 && ended);
 	}
 
@@ -481,6 +517,22 @@ public final class ReplayPlayback {
 
 	public double absoluteStreamMs(double replayTimeMs) {
 		return playStartMs + Math.max(0.0, replayTimeMs);
+	}
+
+	/** Clamps inventory-event playback so EVT_SLOT_CLICK never executes ahead of an unpumped S2C packet. */
+	public double safeInventoryEventCeilingMs(double requestedAbsMs) {
+		if (stopped || seeking) {
+			return lastFrameMs;
+		}
+		try {
+			MomentReader.Frame next = cursor.peek();
+			if (next != null && next.tRelMs() <= requestedAbsMs) {
+				return next.tRelMs() - 1L;
+			}
+		} catch (IOException ignored) {
+			return lastFrameMs;
+		}
+		return requestedAbsMs;
 	}
 
 	public long positionMs() {

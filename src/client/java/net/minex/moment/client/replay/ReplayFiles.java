@@ -55,6 +55,8 @@ public final class ReplayFiles {
 	}
 
 	public static List<ReplayEntry> scan() throws IOException {
+		ClientboundCapture.awaitPendingCloses(5_000L);
+		ClientboundCapture.recoverOrphanedRecordingsOnce();
 		CaptureSession recording = ClientboundCapture.active();
 		Path recordingFile = recording == null ? null : recording.file().toAbsolutePath().normalize();
 		List<ReplayEntry> entries = new ArrayList<>();

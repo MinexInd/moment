@@ -6,6 +6,7 @@ import net.minecraft.entity.MovementType;
 import net.minecraft.util.Hand;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
+import net.minex.moment.client.export.ReplayExporter;
 import net.minex.moment.client.replay.ReplayManager;
 import net.minex.moment.client.replay.ReplayPlayerController;
 import org.spongepowered.asm.mixin.Mixin;
@@ -45,6 +46,9 @@ public class ClientPlayerEntityReplayMixin {
 		if (self == MinecraftClient.getInstance().player) {
 			self.noClip = true;
 			self.setNoGravity(true);
+			if (!ReplayManager.isWorldFrozen() && !ReplayExporter.isExporting()) {
+				ReplayPlayerController.tickInventoryItemAnimations(self);
+			}
 			if (!ReplayPlayerController.isApplyingReplayPose()) {
 				moment$clampRenderLook(self);
 			}

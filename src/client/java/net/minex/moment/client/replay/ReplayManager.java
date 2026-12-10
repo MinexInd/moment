@@ -36,6 +36,7 @@ public final class ReplayManager {
 	private static ReplayProject activeProject;
 	private static int appliedKeyframe = -2;
 	private static volatile boolean loading;
+	private static int pauseSeekGeneration;
 
 	private ReplayManager() {
 	}
@@ -49,7 +50,13 @@ public final class ReplayManager {
 	}
 
 	public static boolean isWorldFrozen() {
-		return active != null && active.isPaused() && !ReplayExporter.isExporting();
+		return active != null
+				&& !ReplayExporter.isExporting()
+				&& (active.isPaused() || active.ended() || isMenuPaused());
+	}
+
+	public static int pauseSeekGeneration() {
+		return pauseSeekGeneration;
 	}
 
 	public static boolean isSeeking() {
@@ -358,6 +365,7 @@ public final class ReplayManager {
 		try {
 			// keep previousRender intact across internal transitions (seek/export/clip switch) to avoid double pack reloads
 			if (previousRender == null) {
+				ShaderPacks.clearSessionTouched();
 				previousRender = RenderProfiles.snapshot(client);
 			}
 			clearTransientVisualsAndAudio(client);
@@ -399,6 +407,7 @@ public final class ReplayManager {
 			}
 			applyFrameState(client, active.currentTimeMs());
 			clearTransientVisualsAndAudio(client);
+			pauseSeekGeneration++;
 			active.resetWallClock();
 			if (pendingOpenEditor) {
 				pendingOpenEditor = false;
@@ -435,6 +444,7 @@ public final class ReplayManager {
 				playback.seekTo(clamped);
 				applyFrameState(client, playback.currentTimeMs());
 				clearTransientVisualsAndAudio(client);
+				pauseSeekGeneration++;
 				playback.resetWallClock();
 			} catch (IOException e) {
 				LOGGER.error("failed to seek replay to {} ms", clamped, e);
@@ -526,7 +536,7 @@ public final class ReplayManager {
 		applyVisualAndCameraState(client, tMs);
 	}
 
-	private static void applyVisualAndCameraState(MinecraftClient client, double tMs) {
+	public static void applyVisualAndCameraState(MinecraftClient client, double tMs) {
 		if (active == null) {
 			return;
 		}
@@ -535,12 +545,23 @@ public final class ReplayManager {
 			int index = replayProfile.keyframeIndexAt(timeMs);
 			if (index != appliedKeyframe) {
 				appliedKeyframe = index;
-				RenderProfiles.applyState(client, replayProfile.resolveAt(timeMs));
+				RenderProfiles.applyStateWithFallback(client, replayProfile.resolveAt(timeMs), previousRender);
 			}
 		}
 		ReplayProject.VisualEffects fx = activeProject != null ? activeProject.effects() : ReplayProject.VisualEffects.DEFAULT;
 		EnvironmentOverride.setEffects(fx);
 		ReplayCameraController.applyShakeAt(tMs, fx.cameraShake());
+	}
+
+	public static RenderProfiles.Snapshot baselineRenderSnapshot() {
+		return previousRender;
+	}
+
+	public static void restoreOnShutdown(MinecraftClient client) {
+		if (client == null || previousRender == null) {
+			return;
+		}
+		removeRenderOverrides(client);
 	}
 
 	public static void restart(MinecraftClient client) {

@@ -10,6 +10,7 @@
 		"ClientPlayerEntityReplayMixin",
 		"ClientPlayerInteractionManagerMixin",
 		"ClientPlayerLikeStateAccessor",
+		"ClientWaypointHandlerMixin",
 		"ClientWorldPropertiesMixin",
 		"ClientWorldReplayMixin",
 		"ExportGameRendererMixin",
@@ -33,10 +34,13 @@
 		"MouseMixin",
 		"ParticleManagerReplayMixin",
 		"PlayerEntityReplayMixin",
+		"RenderSystemMixin",
 		"ScreenMixin",
 		"SoundManagerMixin",
 		"SplashOverlayMixin",
+		"TickManagerReplayMixin",
 		"ToastManagerReplayMixin",
+		"UtilMixin",
 		"WorldWeatherMixin"
 	],
 	"injectors": {
