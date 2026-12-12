@@ -1,6 +1,7 @@
 package net.minex.moment.client.mixin;
 
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gl.Framebuffer;
 import net.minecraft.client.option.InactivityFpsLimiter;
 import net.minex.moment.client.export.ReplayExporter;
 import org.spongepowered.asm.mixin.Mixin;
@@ -18,6 +19,16 @@ public class MinecraftClientRenderMixin {
 	@Inject(method = "render(Z)V", at = @At("HEAD"))
 	private void moment$beginExportFrame(boolean tick, CallbackInfo ci) {
 		ReplayExporter.onRenderStart((MinecraftClient) (Object) this);
+	}
+
+	@Redirect(
+			method = "render(Z)V",
+			at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gl/Framebuffer;blitToScreen()V")
+	)
+	private void moment$skipPreviewBlitWhenDisabled(Framebuffer framebuffer) {
+		if (ReplayExporter.shouldPresentFrame()) {
+			framebuffer.blitToScreen();
+		}
 	}
 
 	@Redirect(

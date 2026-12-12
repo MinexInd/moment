@@ -4,7 +4,6 @@ import net.fabricmc.loader.api.FabricLoader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -18,12 +17,25 @@ final class ShaderPacks {
 	private static final Logger LOGGER = LoggerFactory.getLogger("moment");
 	private static final boolean AVAILABLE = FabricLoader.getInstance().isModLoaded("iris");
 	private static boolean warned;
+	private static boolean touchedInSession;
+
+	record State(boolean enabled, String packName) {
+		static final State DISABLED = new State(false, "");
+	}
 
 	private ShaderPacks() {
 	}
 
 	static boolean available() {
 		return AVAILABLE;
+	}
+
+	static boolean wasTouchedInSession() {
+		return touchedInSession;
+	}
+
+	static void clearSessionTouched() {
+		touchedInSession = false;
 	}
 
 	static List<String> list() {
@@ -55,7 +67,8 @@ final class ShaderPacks {
 		}
 	}
 
-	static String current() {
+	/** Returns the configured pack name in Iris (even when shaders are currently disabled). */
+	static String configuredPackName() {
 		if (!AVAILABLE) {
 			return "";
 		}
@@ -69,26 +82,72 @@ final class ShaderPacks {
 		}
 	}
 
+	/** Returns the active shaderpack name, or empty string when shaders are disabled. */
+	static String activePack() {
+		return enabled() ? configuredPackName() : "";
+	}
+
+	static State captureState() {
+		if (!AVAILABLE) {
+			return State.DISABLED;
+		}
+		return new State(enabled(), configuredPackName());
+	}
+
 	/** Empty name turns shaders off; anything else selects that shaderpack and enables shaders. */
 	static void apply(String packName) {
 		if (!AVAILABLE) {
 			return;
 		}
 		boolean enable = packName != null && !packName.isEmpty();
-		if (enable == enabled() && (!enable || packName.equals(current()))) {
+		boolean curEnabled = enabled();
+		String curPack = configuredPackName();
+		if (enable == curEnabled && (!enable || packName.equals(curPack))) {
 			return;
 		}
 		try {
 			Object config = config();
-			if (packName != null && !packName.isEmpty()) {
+			if (enable) {
 				config.getClass().getMethod("setShaderPackName", String.class).invoke(config, packName);
 			}
 			Object api = Class.forName("net.irisshaders.iris.api.v0.IrisApi").getMethod("getInstance").invoke(null);
 			Object apiConfig = api.getClass().getMethod("getConfig").invoke(api);
-			apiConfig.getClass().getMethod("setShadersEnabledAndApply", boolean.class)
-					.invoke(apiConfig, packName != null && !packName.isEmpty());
+			apiConfig.getClass().getMethod("setShadersEnabledAndApply", boolean.class).invoke(apiConfig, enable);
+			touchedInSession = true;
 		} catch (Throwable t) {
 			warn(t);
+		}
+	}
+
+	static void restoreState(State state) {
+		if (!AVAILABLE || state == null) {
+			touchedInSession = false;
+			return;
+		}
+		boolean curEnabled = enabled();
+		String curPack = configuredPackName();
+		String targetPack = state.packName() == null ? "" : state.packName();
+		// Avoid touching Iris or writing iris.properties if the replay never changed shaders.
+		if (!touchedInSession && curEnabled == state.enabled() && (!state.enabled() || targetPack.equals(curPack))) {
+			return;
+		}
+		try {
+			Object config = config();
+			if (!targetPack.equals(curPack) && !targetPack.isEmpty()) {
+				config.getClass().getMethod("setShaderPackName", String.class).invoke(config, targetPack);
+			}
+			if (curEnabled != state.enabled() || (state.enabled() && !targetPack.equals(curPack))) {
+				Object api = Class.forName("net.irisshaders.iris.api.v0.IrisApi").getMethod("getInstance").invoke(null);
+				Object apiConfig = api.getClass().getMethod("getConfig").invoke(api);
+				apiConfig.getClass().getMethod("setShadersEnabledAndApply", boolean.class)
+						.invoke(apiConfig, state.enabled());
+			} else if (!targetPack.equals(curPack) && !targetPack.isEmpty()) {
+				config.getClass().getMethod("save").invoke(config);
+			}
+		} catch (Throwable t) {
+			warn(t);
+		} finally {
+			touchedInSession = false;
 		}
 	}
 

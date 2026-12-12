@@ -22,6 +22,7 @@ public final class RenderProfile {
 	public String weather;
 	public Boolean hideHudInFreecam;
 	public List<Keyframe> keyframes;
+	private transient boolean keyframesSorted;
 
 	public boolean isEmpty() {
 		return resourcePacks == null && shaderPack == null && fov == null && renderDistance == null
@@ -94,19 +95,25 @@ public final class RenderProfile {
 	}
 
 	public List<Keyframe> sortedKeyframes() {
-		if (keyframes == null) {
+		if (keyframes == null || keyframes.isEmpty()) {
 			return List.of();
 		}
-		List<Keyframe> sorted = new ArrayList<>(keyframes);
-		sorted.sort(Comparator.comparingLong(keyframe -> keyframe.atMs));
-		return sorted;
+		if (!keyframesSorted) {
+			keyframes.sort(Comparator.comparingLong(keyframe -> keyframe.atMs));
+			keyframesSorted = true;
+		}
+		return keyframes;
 	}
 
 	/** Last keyframe at or before {@code timeMs}, or -1 when none has started. */
 	public int keyframeIndexAt(long timeMs) {
 		List<Keyframe> sorted = sortedKeyframes();
+		int n = sorted.size();
+		if (n == 0) {
+			return -1;
+		}
 		int index = -1;
-		for (int i = 0; i < sorted.size(); i++) {
+		for (int i = 0; i < n; i++) {
 			if (sorted.get(i).atMs > timeMs) {
 				break;
 			}
@@ -117,7 +124,9 @@ public final class RenderProfile {
 
 	public RenderProfile resolveAt(long timeMs) {
 		RenderProfile resolved = copyOptions();
-		for (Keyframe keyframe : sortedKeyframes()) {
+		List<Keyframe> sorted = sortedKeyframes();
+		for (int i = 0, n = sorted.size(); i < n; i++) {
+			Keyframe keyframe = sorted.get(i);
 			if (keyframe.atMs > timeMs) {
 				break;
 			}
@@ -134,13 +143,18 @@ public final class RenderProfile {
 		keyframes.removeIf(keyframe -> Math.abs(keyframe.atMs - atMs) < 250);
 		keyframes.add(new Keyframe(atMs, settings.copyOptions()));
 		keyframes.sort(Comparator.comparingLong(keyframe -> keyframe.atMs));
+		keyframesSorted = true;
 	}
 
 	public boolean removeKeyframeNear(long atMs, long toleranceMs) {
 		if (keyframes == null) {
 			return false;
 		}
-		return keyframes.removeIf(keyframe -> Math.abs(keyframe.atMs - atMs) <= toleranceMs);
+		boolean removed = keyframes.removeIf(keyframe -> Math.abs(keyframe.atMs - atMs) <= toleranceMs);
+		if (removed) {
+			keyframesSorted = false;
+		}
+		return removed;
 	}
 
 	public static final class Keyframe {

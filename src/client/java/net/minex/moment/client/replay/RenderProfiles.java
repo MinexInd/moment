@@ -149,7 +149,14 @@ public final class RenderProfiles {
 		setEnum(snapshot.particles, ParticlesMode.class, client.options.getParticles()::setValue);
 		setEnum(snapshot.clouds, CloudRenderMode.class, client.options.getCloudRenderMode()::setValue);
 		applyPacks(client, snapshot.resourcePacks);
-		ShaderPacks.apply(snapshot.shaderPack);
+		ShaderPacks.restoreState(snapshot.shaderState);
+	}
+
+	public static void applyStateWithFallback(MinecraftClient client, RenderProfile profile, Snapshot baseline) {
+		applyState(client, profile);
+		if (baseline != null && (profile == null || profile.shaderPack == null) && ShaderPacks.wasTouchedInSession()) {
+			ShaderPacks.restoreState(baseline.shaderState);
+		}
 	}
 
 	private static void applyPacks(MinecraftClient client, List<String> packs) {
@@ -177,7 +184,7 @@ public final class RenderProfiles {
 				client.options.getPreset().getValue().name(),
 				client.options.getParticles().getValue().name(),
 				client.options.getCloudRenderMode().getValue().name(),
-				ShaderPacks.current());
+				ShaderPacks.captureState());
 	}
 
 	private static <T extends Enum<T>> void setEnum(String name, Class<T> type, java.util.function.Consumer<T> setter) {
@@ -194,6 +201,6 @@ public final class RenderProfiles {
 
 	public record Snapshot(List<String> resourcePacks, int fov, int renderDistance, int simulationDistance,
 			double gamma, boolean smoothLighting, boolean bobbing, boolean entityShadows,
-			String graphics, String particles, String clouds, String shaderPack) {
+			String graphics, String particles, String clouds, ShaderPacks.State shaderState) {
 	}
 }

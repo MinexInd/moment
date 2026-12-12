@@ -3,6 +3,7 @@ package net.minex.moment.client.mixin;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.Camera;
 import net.minecraft.client.render.GameRenderer;
+import net.minecraft.client.render.LightmapTextureManager;
 import net.minecraft.client.render.RenderTickCounter;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minex.moment.client.export.ReplayExporter;
@@ -27,6 +28,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(GameRenderer.class)
 public class GameRendererMixin {
 	@Shadow @Final private MinecraftClient client;
+	@Shadow @Final private LightmapTextureManager lightmapTextureManager;
+
+	@Inject(method = "tick()V", at = @At("HEAD"), cancellable = true)
+	private void moment$freezeGameRendererOnPause(CallbackInfo ci) {
+		if (ReplayManager.isWorldFrozen() && this.client.getCameraEntity() != null) {
+			// Keep lightmap updates alive so time-of-day and brightness overrides apply while paused.
+			this.lightmapTextureManager.tick();
+			ci.cancel();
+		}
+	}
 
 	@Inject(method = "render(Lnet/minecraft/client/render/RenderTickCounter;Z)V", at = @At("HEAD"))
 	private void moment$captureOrSmoothReplayFrame(RenderTickCounter tickCounter, boolean tick, CallbackInfo ci) {
