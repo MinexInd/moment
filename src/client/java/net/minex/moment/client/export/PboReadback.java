@@ -22,7 +22,8 @@ import java.util.function.Consumer;
 public final class PboReadback implements AutoCloseable {
 	private static final Logger LOGGER = LoggerFactory.getLogger("moment");
 	private static final int SLOT_COUNT = 3;
-	private static final int BUFFER_POOL_SIZE = 8;
+	private static final int MAX_BUFFER_POOL_SIZE = 10;
+	private static final long POOL_MEMORY_BUDGET_BYTES = 96L * 1024L * 1024L;
 	private static final long FENCE_TIMEOUT_NS = 5_000_000_000L;
 	private static final Runnable NOOP = () -> {
 	};
@@ -34,7 +35,7 @@ public final class PboReadback implements AutoCloseable {
 	}
 
 	private final Slot[] slots = new Slot[SLOT_COUNT];
-	private final ArrayBlockingQueue<byte[]> bytePool = new ArrayBlockingQueue<>(BUFFER_POOL_SIZE);
+	private ArrayBlockingQueue<byte[]> bytePool = new ArrayBlockingQueue<>(MAX_BUFFER_POOL_SIZE);
 	private int cursor;
 	private int width;
 	private int height;
@@ -135,7 +136,9 @@ public final class PboReadback implements AutoCloseable {
 			slots[i].inFlight = false;
 			slots[i].fence = null;
 		}
-		for (int i = 0; i < Math.min(4, BUFFER_POOL_SIZE); i++) {
+		int poolCap = Math.max(4, Math.min(MAX_BUFFER_POOL_SIZE, (int) (POOL_MEMORY_BUDGET_BYTES / Math.max(1, frameBytes))));
+		this.bytePool = new ArrayBlockingQueue<>(poolCap);
+		for (int i = 0; i < Math.min(4, poolCap); i++) {
 			bytePool.offer(new byte[frameBytes]);
 		}
 		LOGGER.debug("allocated {}x{} PBO readback ring ({} bytes/frame)", w, h, frameBytes);

@@ -4,6 +4,7 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayNetworkHandler;
 import net.minecraft.entity.EntityStatuses;
 import net.minecraft.network.packet.s2c.play.CloseScreenS2CPacket;
+import net.minecraft.network.packet.s2c.play.CooldownUpdateS2CPacket;
 import net.minecraft.network.packet.s2c.play.DamageTiltS2CPacket;
 import net.minecraft.network.packet.s2c.play.EntityAnimationS2CPacket;
 import net.minecraft.network.packet.s2c.play.EntityDamageS2CPacket;
@@ -362,6 +363,13 @@ public class ClientPlayNetworkHandlerSoundMixin {
 
 	@Inject(method = "onTitleFade(Lnet/minecraft/network/packet/s2c/play/TitleFadeS2CPacket;)V", at = @At("HEAD"), cancellable = true)
 	private void moment$skipTitleFadeDuringSeek(TitleFadeS2CPacket packet, CallbackInfo ci) {
+		if (ReplayManager.isSeeking()) {
+			ci.cancel();
+		}
+	}
+
+	@Inject(method = "onCooldownUpdate(Lnet/minecraft/network/packet/s2c/play/CooldownUpdateS2CPacket;)V", at = @At("HEAD"), cancellable = true)
+	private void moment$skipStaleCooldownDuringSeek(CooldownUpdateS2CPacket packet, CallbackInfo ci) {
 		if (ReplayManager.isSeeking()) {
 			ci.cancel();
 		}

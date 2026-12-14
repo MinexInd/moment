@@ -114,8 +114,10 @@ public final class ReplayAudioMixer {
 				baseVol = sound.getVolume() != null ? sound.getVolume().get(rng) : 1.0f;
 				basePitch = sound.getPitch() != null ? sound.getPitch().get(rng) : 1.0f;
 			}
-			float catVol = client.options.getSoundVolume(instance.getCategory());
-			float masterGain = Math.max(0.0f, baseVol * catVol * Math.max(0.0f, Math.min(2.0f, gameAudioVolume)));
+			float catVol = Math.max(0.0f, Math.min(1.0f, client.options.getSoundVolume(instance.getCategory())));
+			// Match vanilla OpenAL: baseVol > 1.0 expands hearing range only; audible gain is clamped to [0, 1].
+			float clampedVol = Math.max(0.0f, Math.min(1.0f, baseVol));
+			float masterGain = Math.max(0.0f, clampedVol * catVol * Math.max(0.0f, Math.min(2.0f, gameAudioVolume)));
 			if (masterGain <= 0.0005f) {
 				return;
 			}
@@ -144,8 +146,10 @@ public final class ReplayAudioMixer {
 				double pan = horizDist > 0.01 ? Math.max(-1.0, Math.min(1.0, (dx * rightX + dz * rightZ) / horizDist)) : 0.0;
 				double angle = (pan + 1.0) * 0.25 * Math.PI;
 				float norm = 1.4142135f;
-				gainLeft = masterGain * atten * (float) Math.cos(angle) * norm;
-				gainRight = masterGain * atten * (float) Math.sin(angle) * norm;
+				float panL = Math.min(1.0f, (float) Math.cos(angle) * norm);
+				float panR = Math.min(1.0f, (float) Math.sin(angle) * norm);
+				gainLeft = masterGain * atten * panL;
+				gainRight = masterGain * atten * panR;
 			}
 
 			double pitchRatio = Math.max(0.25, Math.min(4.0, basePitch * Math.max(0.25f, Math.min(4.0f, segmentSpeed))));
@@ -349,7 +353,8 @@ public final class ReplayAudioMixer {
 	}
 
 	private static short quantize(float sample) {
-		double shaped = Math.abs(sample) > 0.55f ? (Math.tanh(sample * 0.85) / 0.85) : sample;
+		double abs = Math.abs(sample);
+		double shaped = abs <= 0.8 ? sample : Math.copySign(0.8 + 0.2 * Math.tanh((abs - 0.8) / 0.2), sample);
 		int val = (int) Math.round(Math.max(-1.0, Math.min(1.0, shaped)) * 32767.0);
 		return (short) Math.max(-32768, Math.min(32767, val));
 	}

@@ -196,7 +196,17 @@ public final class EncoderProber {
 			LOGGER.warn("requested encoder {} is unavailable; falling back to auto", requested);
 		}
 		if (probe != null) {
-			// Prefer hardware H.264 for broad compatibility & speed, then software libx264
+			// hardware H.264 encoders cap macroblock rate around 1080p120; prefer HEVC or x264 above 120fps
+			if (settings.fps() > 120) {
+				for (EncoderSpec spec : probe.encoders()) {
+					if (spec.available() && spec.hardware() && "hevc".equals(spec.codecFamily())) {
+						return spec.id();
+					}
+				}
+				if (probe.isAvailable("libx264")) {
+					return "libx264";
+				}
+			}
 			for (EncoderSpec spec : probe.encoders()) {
 				if (spec.available() && spec.hardware() && "h264".equals(spec.codecFamily())) {
 					return spec.id();
@@ -227,9 +237,6 @@ public final class EncoderProber {
 			ReplayProject.VisualEffects effects
 	) {
 		StringBuilder vf = new StringBuilder();
-		if (flipVertical) {
-			vf.append("vflip,");
-		}
 		int evenTargetW = targetW > 0 ? Math.max(2, (targetW / 2) * 2) : Math.max(2, (sourceW / 2) * 2);
 		int evenTargetH = targetH > 0 ? Math.max(2, (targetH / 2) * 2) : Math.max(2, (sourceH / 2) * 2);
 		if (targetW > 0 && targetH > 0 && (evenTargetW != sourceW || evenTargetH != sourceH)) {
@@ -240,7 +247,11 @@ public final class EncoderProber {
 			vf.append("scale=trunc(iw/2)*2:trunc(ih/2)*2:in_color_matrix=bt709:in_range=full:out_range=tv");
 		}
 
+		// Convert to 12-bit yuv420p before vflip so flipping moves ~2.67x fewer bytes; identical on even heights.
 		vf.append(",format=yuv420p");
+		if (flipVertical) {
+			vf.append(",vflip");
+		}
 		return vf.toString();
 	}
 
@@ -278,7 +289,7 @@ public final class EncoderProber {
 		cmd.add("-f");
 		cmd.add("rawvideo");
 		cmd.add("-pixel_format");
-		cmd.add("rgba");
+		cmd.add("rgb0");
 		cmd.add("-video_size");
 		cmd.add(sourceWidth + "x" + sourceHeight);
 		cmd.add("-framerate");
@@ -301,6 +312,9 @@ public final class EncoderProber {
 			cmd.add("-an");
 		}
 
+		int filterThreads = Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors() / 2));
+		cmd.add("-filter_threads");
+		cmd.add(String.valueOf(filterThreads));
 		cmd.add("-vf");
 		cmd.add(buildVideoFilter(sourceWidth, sourceHeight, settings.width(), settings.height(), flipVertical, effects));
 

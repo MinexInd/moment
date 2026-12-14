@@ -41,6 +41,8 @@ public final class ExportSettings {
 	private boolean fastStart;
 	private boolean fragmentedPreview;
 	private Boolean includeHud;
+	private Integer motionBlurSamples;
+	private Boolean previewRender;
 	private transient ReplayProject project;
 
 	public ExportSettings() {
@@ -84,9 +86,54 @@ public final class ExportSettings {
 			boolean fragmentedPreview,
 			boolean includeHud
 	) {
+		this(width, height, fps, presetId, encoderId, container, rateMode, crf, bitrateKbps,
+				inMs, outMs, useCameraPath, fastStart, fragmentedPreview, includeHud, 1, true);
+	}
+
+	public ExportSettings(
+			int width,
+			int height,
+			int fps,
+			String presetId,
+			String encoderId,
+			String container,
+			RateMode rateMode,
+			int crf,
+			int bitrateKbps,
+			long inMs,
+			long outMs,
+			boolean useCameraPath,
+			boolean fastStart,
+			boolean fragmentedPreview,
+			boolean includeHud,
+			int motionBlurSamples
+	) {
+		this(width, height, fps, presetId, encoderId, container, rateMode, crf, bitrateKbps,
+				inMs, outMs, useCameraPath, fastStart, fragmentedPreview, includeHud, motionBlurSamples, true);
+	}
+
+	public ExportSettings(
+			int width,
+			int height,
+			int fps,
+			String presetId,
+			String encoderId,
+			String container,
+			RateMode rateMode,
+			int crf,
+			int bitrateKbps,
+			long inMs,
+			long outMs,
+			boolean useCameraPath,
+			boolean fastStart,
+			boolean fragmentedPreview,
+			boolean includeHud,
+			int motionBlurSamples,
+			boolean previewRender
+	) {
 		this.width = Math.max(0, width);
 		this.height = Math.max(0, height);
-		this.fps = Math.max(1, Math.min(240, fps));
+		this.fps = Math.max(1, Math.min(360, fps));
 		this.presetId = presetId == null || presetId.isBlank() ? "custom" : presetId;
 		this.encoderId = encoderId == null || encoderId.isBlank() ? "auto" : encoderId;
 		this.container = normalizeContainer(container);
@@ -99,6 +146,8 @@ public final class ExportSettings {
 		this.fastStart = fastStart;
 		this.fragmentedPreview = fragmentedPreview;
 		this.includeHud = includeHud;
+		this.motionBlurSamples = normalizeBlurSamples(motionBlurSamples);
+		this.previewRender = previewRender;
 	}
 
 	public static ExportSettings defaults() {
@@ -136,7 +185,8 @@ public final class ExportSettings {
 		boolean hud = includeHud == null || includeHud;
 		ExportSettings copy = new ExportSettings(
 				width, height, fps, presetId, encoderId, container,
-				rateMode, crf, bitrateKbps, inMs, outMs, useCameraPath, fastStart, fragmentedPreview, hud
+				rateMode, crf, bitrateKbps, inMs, outMs, useCameraPath, fastStart, fragmentedPreview,
+				hud, motionBlurSamples(), previewRender()
 		);
 		copy.project = this.project;
 		return copy;
@@ -150,7 +200,8 @@ public final class ExportSettings {
 		boolean hud = includeHud == null || includeHud;
 		ExportSettings copy = new ExportSettings(
 				width, height, fps, presetId, encoderId, container,
-				rateMode, crf, bitrateKbps, newInMs, newOutMs, useCameraPath, fastStart, fragmentedPreview, hud
+				rateMode, crf, bitrateKbps, newInMs, newOutMs, useCameraPath, fastStart, fragmentedPreview,
+				hud, motionBlurSamples(), previewRender()
 		);
 		copy.project = this.project;
 		return copy;
@@ -159,6 +210,12 @@ public final class ExportSettings {
 	public ExportSettings withIncludeHud(boolean includeHud) {
 		ExportSettings copy = sanitized();
 		copy.includeHud = includeHud;
+		return copy;
+	}
+
+	public ExportSettings withPreviewRender(boolean previewRender) {
+		ExportSettings copy = sanitized();
+		copy.previewRender = previewRender;
 		return copy;
 	}
 
@@ -215,7 +272,28 @@ public final class ExportSettings {
 	}
 
 	public void setFps(int fps) {
-		this.fps = Math.max(1, Math.min(240, fps));
+		this.fps = Math.max(1, Math.min(360, fps));
+	}
+
+	public int motionBlurSamples() {
+		return normalizeBlurSamples(motionBlurSamples == null ? 1 : motionBlurSamples);
+	}
+
+	public void setMotionBlurSamples(int samples) {
+		this.motionBlurSamples = normalizeBlurSamples(samples);
+	}
+
+	private static int normalizeBlurSamples(int samples) {
+		if (samples >= 8) {
+			return 8;
+		}
+		if (samples >= 4) {
+			return 4;
+		}
+		if (samples >= 2) {
+			return 2;
+		}
+		return 1;
 	}
 
 	public String presetId() {
@@ -312,5 +390,13 @@ public final class ExportSettings {
 
 	public void setIncludeHud(boolean includeHud) {
 		this.includeHud = includeHud;
+	}
+
+	public boolean previewRender() {
+		return previewRender == null || previewRender;
+	}
+
+	public void setPreviewRender(boolean previewRender) {
+		this.previewRender = previewRender;
 	}
 }

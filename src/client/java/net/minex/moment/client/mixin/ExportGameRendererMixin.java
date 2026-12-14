@@ -23,7 +23,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * at the end of GameRenderer#render, then renders ExportProgressOverlay on top so the progress
  * card appears on screen without ever entering the exported video.
  */
-@Mixin(GameRenderer.class)
+// Priority 500 ensures visualTimeWindow activates before Iris's MixinGameRenderer.iris$startFrame (priority 1000).
+@Mixin(value = GameRenderer.class, priority = 500)
 public class ExportGameRendererMixin {
 	@Shadow
 	@Final
@@ -38,10 +39,16 @@ public class ExportGameRendererMixin {
 	@Final
 	private FogRenderer fogRenderer;
 
+	@Inject(method = "render(Lnet/minecraft/client/render/RenderTickCounter;Z)V", at = @At("HEAD"))
+	private void moment$beginGameRenderFrame(RenderTickCounter tickCounter, boolean tick, CallbackInfo ci) {
+		ReplayExporter.onGameRenderStart();
+	}
+
 	@Inject(method = "render(Lnet/minecraft/client/render/RenderTickCounter;Z)V", at = @At("TAIL"))
 	private void moment$captureRenderedFrame(RenderTickCounter tickCounter, boolean tick, CallbackInfo ci) {
 		ReplayExporter.onWorldRendered(this.client);
 		if (ReplayExporter.isExporting()
+				&& ReplayExporter.shouldPresentFrame()
 				&& !(this.client.currentScreen instanceof GameMenuScreen)
 				&& (this.client.currentScreen == null || ReplayGuiController.isReplayedScreen(this.client.currentScreen))) {
 			this.guiState.clear();

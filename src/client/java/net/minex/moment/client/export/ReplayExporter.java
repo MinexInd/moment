@@ -50,6 +50,7 @@ public final class ReplayExporter {
 	private static final int WARMUP_MIN_FRAMES = 4;
 	private static final long FINISH_TIMEOUT_MS = 25_000;
 	private static final int STDERR_TAIL_LIMIT = 40;
+	private static final long PREVIEW_OFF_PRESENT_INTERVAL_NANOS = 250_000_000L;
 
 	private static ReplayExporter active;
 	private static volatile boolean steppingFrame;
@@ -57,6 +58,8 @@ public final class ReplayExporter {
 	private static volatile float steppingDynamicDelta = 1.0f;
 
 	private final MinecraftClient client;
+	private final Thread renderThread;
+	private final boolean previewRender;
 	private final String ffmpegExecutable;
 	private final ExportSettings settings;
 	private final ReplayProject project;
@@ -70,7 +73,7 @@ public final class ReplayExporter {
 	private final ReplayAudioMixer audioMixer;
 	private final Process process;
 	private final PboReadback readback;
-	private final BlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(6);
+	private final BlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(8);
 	private final Thread writer;
 	private final Thread stderrDrainer;
 	private final Deque<String> stderrTail = new ArrayDeque<>(STDERR_TAIL_LIMIT);
@@ -81,6 +84,7 @@ public final class ReplayExporter {
 	private final boolean pauseOnLostFocusWasEnabled;
 
 	private final Path primaryReplayFile;
+	private final int blurSamples;
 	private Path activeClipFile;
 	private List<ReplayProject.ClipSegment> segments;
 	private long headerClipStartMs;
@@ -105,6 +109,12 @@ public final class ReplayExporter {
 	private volatile long framesRendered;
 	private volatile long framesWritten;
 	private long lastTitleUpdate;
+	private volatile boolean visualTimeWindow;
+	private double visualTimeMs;
+	private long visualTimeBaseNanos;
+	private double visualTimeOffsetMs;
+	private boolean presentThisFrame = true;
+	private long lastPresentNanos;
 
 	private ReplayExporter(
 			MinecraftClient client,
@@ -124,6 +134,8 @@ public final class ReplayExporter {
 			ReplayProject.AudioTrack audioTrack
 	) throws IOException {
 		this.client = client;
+		this.renderThread = Thread.currentThread();
+		this.previewRender = settings.previewRender();
 		this.ffmpegExecutable = ffmpeg;
 		this.primaryReplayFile = primaryReplayFile;
 		this.activeClipFile = initialClipFile;
@@ -140,10 +152,14 @@ public final class ReplayExporter {
 		this.gameAudioWav = output.resolveSibling(output.getFileName() + ".game.wav");
 		this.audioMixer = this.gameAudioVolume > 0.01f ? new ReplayAudioMixer() : null;
 		this.segments = new ArrayList<>(segments);
+		this.blurSamples = Math.max(1, settings.motionBlurSamples());
 		this.headerClipStartMs = headerClipStartMs;
 		this.headerClipEndMs = headerClipEndMs;
-		this.estimatedTotalFrames = estimateTotalFrames(this.segments, settings.fps());
+		this.estimatedTotalFrames = estimateTotalFrames(this.segments, settings.fps()) * this.blurSamples;
 		this.currentTimeMs = this.segments.isEmpty() ? Math.max(0L, settings.inMs()) : this.segments.get(0).startMs();
+		this.visualTimeMs = Math.max(0.0, this.currentTimeMs);
+		this.visualTimeBaseNanos = System.nanoTime();
+		this.visualTimeOffsetMs = 0.0;
 
 		this.hudWasHidden = client.options.hudHidden;
 		this.vsyncWasEnabled = client.options.getEnableVsync().getValue();
@@ -308,17 +324,31 @@ public final class ReplayExporter {
 		if (track == null || track.filePath() == null || track.filePath().isBlank()) {
 			return null;
 		}
-		try {
-			Path p = Path.of(track.filePath());
-			if (!Files.isRegularFile(p)) {
-				LOGGER.warn("skipping missing audio track: {}", track.filePath());
-				return null;
-			}
-			return track;
-		} catch (Exception e) {
-			LOGGER.warn("invalid audio track path: {}", track.filePath(), e);
+		String cleaned = stripQuotes(track.filePath());
+		if (cleaned.isEmpty()) {
 			return null;
 		}
+		try {
+			Path p = Path.of(cleaned);
+			if (!Files.isRegularFile(p)) {
+				LOGGER.warn("skipping missing audio track: {}", cleaned);
+				return null;
+			}
+			return cleaned.equals(track.filePath())
+					? track
+					: new ReplayProject.AudioTrack(cleaned, track.volume(), track.offsetMs());
+		} catch (Exception e) {
+			LOGGER.warn("invalid audio track path: {}", cleaned, e);
+			return null;
+		}
+	}
+
+	private static String stripQuotes(String raw) {
+		String s = raw == null ? "" : raw.trim();
+		while (s.length() >= 2 && ((s.startsWith("\"") && s.endsWith("\"")) || (s.startsWith("'") && s.endsWith("'")))) {
+			s = s.substring(1, s.length() - 1).trim();
+		}
+		return s;
 	}
 
 	private static double clampSpeed(double speed) {
@@ -348,6 +378,42 @@ public final class ReplayExporter {
 
 	public static boolean isSteppingFrame() {
 		return steppingFrame;
+	}
+
+	public static boolean isPreviewRender() {
+		ReplayExporter exporter = active;
+		return exporter == null || exporter.previewRender;
+	}
+
+	public static boolean shouldPresentFrame() {
+		ReplayExporter exporter = active;
+		return exporter == null || exporter.presentThisFrame;
+	}
+
+	public static boolean shouldUseDeterministicVisualTime() {
+		ReplayExporter exporter = active;
+		return exporter != null && exporter.visualTimeWindow && Thread.currentThread() == exporter.renderThread;
+	}
+
+	public static long deterministicVisualTimeMs() {
+		ReplayExporter exporter = active;
+		return exporter == null ? 0L : Math.max(0L, Math.round(exporter.visualTimeMs));
+	}
+
+	public static long deterministicVisualTimeNanos() {
+		ReplayExporter exporter = active;
+		if (exporter == null) {
+			return System.nanoTime();
+		}
+		// Quantize to integer milliseconds so Iris's (diff / 1e6) truncation telescopes cleanly with zero drift.
+		return exporter.visualTimeBaseNanos + Math.round(Math.max(0.0, exporter.visualTimeOffsetMs)) * 1_000_000L;
+	}
+
+	public static void onGameRenderStart() {
+		ReplayExporter exporter = active;
+		if (exporter != null && steppingFrame && !exporter.armed && !exporter.warmingUp) {
+			exporter.visualTimeWindow = true;
+		}
 	}
 
 	public static float currentTickDelta() {
@@ -394,7 +460,7 @@ public final class ReplayExporter {
 				|| finishing || cancelled || sound == null) {
 			return;
 		}
-		double outTimeMs = (framesRendered * 1000.0) / settings.fps();
+		double outTimeMs = (framesRendered * 1000.0) / (settings.fps() * (double) blurSamples);
 		audioMixer.onSoundPlayed(client, sound, outTimeMs, (float) activeSegmentSpeed(), gameAudioVolume);
 	}
 
@@ -429,13 +495,16 @@ public final class ReplayExporter {
 		steppingFrame = false;
 		ReplayExporter exporter = active;
 		if (exporter != null) {
+			exporter.visualTimeWindow = false;
 			exporter.endFrame(client);
 		}
 	}
 
 	private void beginFrame(MinecraftClient client) {
 		steppingFrame = false;
+		visualTimeWindow = false;
 		worldCapturedThisFrame = false;
+		presentThisFrame = computePresentThisFrame(client);
 		if (finishing) {
 			return;
 		}
@@ -498,13 +567,14 @@ public final class ReplayExporter {
 				ReplayProject activeProj = project != null ? project : ReplayManager.activeProject();
 				segments = new ArrayList<>(resolveSegments(
 						activeProj, settings, playbackDur, headerClipStartMs, headerClipEndMs));
-				estimatedTotalFrames = estimateTotalFrames(segments, settings.fps());
+				estimatedTotalFrames = estimateTotalFrames(segments, settings.fps()) * blurSamples;
 				segmentIndex = 0;
 			}
 			long segStart = (segmentIndex >= 0 && segmentIndex < segments.size())
 					? segments.get(segmentIndex).startMs()
 					: Math.max(0L, settings.inMs());
 			currentTimeMs = Math.max(segStart, playback.currentTimeMs());
+			visualTimeMs = Math.max(0.0, currentTimeMs);
 			client.options.hudHidden = !shouldShowHudInExport();
 		}
 
@@ -514,7 +584,7 @@ public final class ReplayExporter {
 			}
 			try {
 				playback.stepDeterministicTo(currentTimeMs, client);
-				ReplayManager.applyFrameState(client, currentTimeMs);
+				ReplayManager.applyVisualAndCameraState(client, currentTimeMs);
 				steppingTickDelta = playback.deterministicTickDelta();
 				steppingDynamicDelta = 0.0f;
 			} catch (Throwable t) {
@@ -531,6 +601,8 @@ public final class ReplayExporter {
 				warmingUp = false;
 				awaitingPostArmTick = true;
 				renderStartWallMs = System.currentTimeMillis();
+				visualTimeBaseNanos = System.nanoTime();
+				visualTimeOffsetMs = 0.0;
 				return;
 			}
 			steppingFrame = true;
@@ -589,19 +661,34 @@ public final class ReplayExporter {
 				finish(true);
 				return;
 			}
-			ReplayManager.applyFrameState(client, currentTimeMs);
+			ReplayManager.applyVisualAndCameraState(client, currentTimeMs);
 			steppingTickDelta = playback.deterministicTickDelta();
-			double stepMs = (1000.0 / settings.fps()) * activeSegmentSpeed();
+			double renderFps = settings.fps() * (double) blurSamples;
+			double stepMs = (1000.0 / renderFps) * activeSegmentSpeed();
 			steppingDynamicDelta = (float) (stepMs / 50.0);
 		} catch (Throwable t) {
 			steppingFrame = false;
+			visualTimeWindow = false;
 			LOGGER.error("deterministic step failed at {} ms", currentTimeMs, t);
 			failure = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
 			finish(false);
 		}
 	}
 
+	private boolean computePresentThisFrame(MinecraftClient client) {
+		if (previewRender || finishing || cancelled || armed || warmingUp || isScreenBlocking(client)) {
+			return true;
+		}
+		long now = System.nanoTime();
+		if (now - lastPresentNanos >= PREVIEW_OFF_PRESENT_INTERVAL_NANOS) {
+			lastPresentNanos = now;
+			return true;
+		}
+		return false;
+	}
+
 	private void captureWorldFrame(MinecraftClient client) {
+		visualTimeWindow = false;
 		if (!steppingFrame || finishing || cancelled || isScreenBlocking(client)
 				|| client.world == null || client.getOverlay() != null) {
 			return;
@@ -614,7 +701,11 @@ public final class ReplayExporter {
 			readback.capture(client.getFramebuffer(), this::enqueueFrame);
 			worldCapturedThisFrame = true;
 			framesRendered++;
-			currentTimeMs += (1000.0 / settings.fps()) * activeSegmentSpeed();
+			double renderFps = settings.fps() * (double) blurSamples;
+			double advanceMs = (1000.0 / renderFps) * activeSegmentSpeed();
+			currentTimeMs += advanceMs;
+			visualTimeMs += advanceMs;
+			visualTimeOffsetMs += advanceMs;
 		} catch (Throwable t) {
 			LOGGER.error("framebuffer readback failed at frame {}", framesRendered, t);
 			failure = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
@@ -689,6 +780,12 @@ public final class ReplayExporter {
 	}
 
 	private void writeLoop() {
+		// RGB-only 16-bit accumulator fits in L3 cache at 1080p (max sum 8 * 255 = 2040 << 32767).
+		short[] rgbAccum = null;
+		byte[] blendedOut = null;
+		int accumCount = 0;
+		boolean pow2Blur = blurSamples > 1 && (blurSamples & (blurSamples - 1)) == 0;
+		int blurShift = pow2Blur ? Integer.numberOfTrailingZeros(blurSamples) : 0;
 		try (OutputStream stdin = process.getOutputStream()) {
 			while (true) {
 				byte[] data = queue.take();
@@ -696,11 +793,67 @@ public final class ReplayExporter {
 					break;
 				}
 				try {
-					stdin.write(data);
-					framesWritten++;
+					if (blurSamples <= 1) {
+						stdin.write(data);
+						framesWritten++;
+					} else {
+						int len = data.length;
+						int pixels = len >>> 2;
+						int rgbLen = pixels * 3;
+						if (rgbAccum == null || rgbAccum.length != rgbLen || blendedOut.length != len) {
+							rgbAccum = new short[rgbLen];
+							blendedOut = new byte[len];
+							for (int p = 3; p < len; p += 4) {
+								blendedOut[p] = (byte) 0xFF;
+							}
+							accumCount = 0;
+						}
+						for (int s = 0, d = 0; s < len; s += 4, d += 3) {
+							rgbAccum[d]     += (short) (data[s]     & 0xFF);
+							rgbAccum[d + 1] += (short) (data[s + 1] & 0xFF);
+							rgbAccum[d + 2] += (short) (data[s + 2] & 0xFF);
+						}
+						accumCount++;
+						if (accumCount >= blurSamples) {
+							int half = blurSamples >>> 1;
+							if (pow2Blur) {
+								for (int s = 0, d = 0; s < len; s += 4, d += 3) {
+									blendedOut[s]     = (byte) ((rgbAccum[d]     + half) >>> blurShift);
+									blendedOut[s + 1] = (byte) ((rgbAccum[d + 1] + half) >>> blurShift);
+									blendedOut[s + 2] = (byte) ((rgbAccum[d + 2] + half) >>> blurShift);
+									rgbAccum[d] = 0;
+									rgbAccum[d + 1] = 0;
+									rgbAccum[d + 2] = 0;
+								}
+							} else {
+								for (int s = 0, d = 0; s < len; s += 4, d += 3) {
+									blendedOut[s]     = (byte) ((rgbAccum[d]     + half) / blurSamples);
+									blendedOut[s + 1] = (byte) ((rgbAccum[d + 1] + half) / blurSamples);
+									blendedOut[s + 2] = (byte) ((rgbAccum[d + 2] + half) / blurSamples);
+									rgbAccum[d] = 0;
+									rgbAccum[d + 1] = 0;
+									rgbAccum[d + 2] = 0;
+								}
+							}
+							stdin.write(blendedOut);
+							framesWritten++;
+							accumCount = 0;
+						}
+					}
 				} finally {
 					readback.recycleBuffer(data);
 				}
+			}
+			if (blurSamples > 1 && accumCount > 0 && rgbAccum != null && blendedOut != null) {
+				int half = accumCount >>> 1;
+				int len = blendedOut.length;
+				for (int s = 0, d = 0; s < len; s += 4, d += 3) {
+					blendedOut[s]     = (byte) ((rgbAccum[d]     + half) / accumCount);
+					blendedOut[s + 1] = (byte) ((rgbAccum[d + 1] + half) / accumCount);
+					blendedOut[s + 2] = (byte) ((rgbAccum[d + 2] + half) / accumCount);
+				}
+				stdin.write(blendedOut);
+				framesWritten++;
 			}
 			stdin.flush();
 		} catch (Exception e) {
@@ -905,6 +1058,8 @@ public final class ReplayExporter {
 	private void cleanup() {
 		active = null;
 		steppingFrame = false;
+		visualTimeWindow = false;
+		presentThisFrame = true;
 		client.options.hudHidden = hudWasHidden;
 		client.options.getEnableVsync().setValue(vsyncWasEnabled);
 		client.getWindow().setVsync(vsyncWasEnabled);
