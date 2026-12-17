@@ -1,24 +1,25 @@
 package net.minex.moment.client.export;
 
-import net.minecraft.client.gui.DrawContext;
+import imgui.ImDrawList;
+import imgui.ImGui;
+import imgui.flag.ImGuiCol;
+import imgui.flag.ImGuiCond;
+import imgui.flag.ImGuiWindowFlags;
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.text.Text;
 import net.minecraft.util.Util;
-import net.minex.moment.client.ui.StudioDraw;
-import net.minex.moment.client.ui.core.Palette;
-import net.minex.moment.client.ui.core.TextFit;
-import net.minex.moment.client.ui.core.Theme;
-import net.minex.moment.client.ui.widget.StudioButton;
+import net.minex.moment.client.imgui.ImGuiBackend;
+import net.minex.moment.client.imgui.ImGuiIcons;
+import net.minex.moment.client.imgui.ImGuiScreen;
+import net.minex.moment.client.imgui.ImGuiTheme;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
 
-public final class ExportCompleteScreen extends Screen {
-	private static final int MODAL_W = 320;
-	private static final int MODAL_H = 148;
-
+public final class ExportCompleteScreen extends ImGuiScreen {
 	private final Screen parent;
 	private final Path outputFile;
 	private final long totalFrames;
@@ -57,33 +58,6 @@ public final class ExportCompleteScreen extends Screen {
 	}
 
 	@Override
-	protected void init() {
-		int modalW = Math.min(MODAL_W, this.width - Theme.S6);
-		int left = (this.width - modalW) / 2;
-		int top = (this.height - MODAL_H) / 2;
-		int btnY = top + MODAL_H - Theme.S4 - Theme.CONTROL_H;
-		int gap = Theme.S3;
-		int btnW = (modalW - Theme.S5 * 2 - gap) / 2;
-
-		addDrawableChild(new StudioButton(
-				left + Theme.S5, btnY, btnW, Theme.CONTROL_H,
-				Text.translatableWithFallback("moment.export.complete.open_folder", "Open Renders Folder"),
-				StudioButton.Style.DEFAULT,
-				() -> {
-					if (outputFile != null && outputFile.getParent() != null) {
-						Util.getOperatingSystem().open(outputFile.getParent().toFile());
-					}
-				}
-		));
-		addDrawableChild(new StudioButton(
-				left + Theme.S5 + btnW + gap, btnY, btnW, Theme.CONTROL_H,
-				Text.translatableWithFallback("moment.export.complete.done", "Done"),
-				StudioButton.Style.PRIMARY,
-				this::close
-		));
-	}
-
-	@Override
 	public void close() {
 		if (this.client != null) {
 			this.client.setScreen(parent);
@@ -91,37 +65,108 @@ public final class ExportCompleteScreen extends Screen {
 	}
 
 	@Override
-	public void render(DrawContext context, int mouseX, int mouseY, float deltaTicks) {
-		Palette p = Theme.p();
-		int modalW = Math.min(MODAL_W, this.width - Theme.S6);
-		int left = (this.width - modalW) / 2;
-		int top = (this.height - MODAL_H) / 2;
+	public void buildImGui(MinecraftClient client) {
+		float dw = ImGui.getIO().getDisplaySizeX();
+		float dh = ImGui.getIO().getDisplaySizeY();
+		ImDrawList bg = ImGui.getBackgroundDrawList();
+		bg.addRectFilled(0, 0, dw, dh, ImGuiTheme.SCRIM);
 
-		context.fill(0, 0, this.width, this.height, p.scrim());
-		StudioDraw.drawCardWithShadow(context, left, top, modalW, MODAL_H, p.surface0(), p.borderStrong());
+		float winW = Math.min(540.0f, Math.max(400.0f, dw - 48.0f));
+		float winH = 266.0f;
+		ImGui.setNextWindowPos((dw - winW) * 0.5f, (dh - winH) * 0.5f, ImGuiCond.Always);
+		ImGui.setNextWindowSize(winW, winH, ImGuiCond.Always);
 
-		super.render(context, mouseX, mouseY, deltaTicks);
+		int flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove
+				| ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoSavedSettings
+				| ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
 
-		int contentX = left + Theme.S5;
-		int contentW = modalW - Theme.S5 * 2;
-		StudioDraw.drawVectorIcon(context, "check", contentX, top + Theme.S4 + 1, 10, p.success());
-		StudioDraw.drawText(context, this.textRenderer, this.title, contentX + 16, top + Theme.S4 + 2, p.text());
+		ImGui.pushStyleVar(imgui.flag.ImGuiStyleVar.WindowPadding, 0.0f, 0.0f);
+		ImGui.pushStyleColor(ImGuiCol.Border, ImGuiTheme.BORDER_STRONG);
+		boolean closeClicked = false;
+		if (ImGui.begin("##export_complete", flags)) {
+			ImGuiTheme.drawWindowShadow();
+			float headerH = 38.0f;
+			closeClicked = ImGuiTheme.windowHeader("##ec_hdr", "check", "Export Complete", headerH);
 
-		int cardY = top + 36;
-		int cardH = 64;
-		StudioDraw.drawCard(context, contentX, cardY, contentW, cardH, p.surface1(), p.border());
+			ImDrawList dl = ImGui.getWindowDrawList();
+			float wx = ImGui.getWindowPosX();
+			float wy = ImGui.getWindowPosY();
+			float pad = 16.0f;
+			float innerW = winW - pad * 2.0f;
 
-		String fileName = outputFile == null ? "" : outputFile.getFileName().toString();
-		String fittedName = TextFit.ellipsize(fileName, contentW - Theme.S4 * 2, this.textRenderer::getWidth);
-		StudioDraw.drawText(context, this.textRenderer, fittedName, contentX + Theme.S4, cardY + Theme.S3, p.accentHover());
+			float fileY = wy + headerH + 12.0f;
+			float fileH = 36.0f;
+			dl.addRectFilled(wx + pad, fileY, wx + pad + innerW, fileY + fileH, ImGuiTheme.BG_CARD, 5.0f);
+			dl.addRect(wx + pad, fileY, wx + pad + innerW, fileY + fileH, ImGuiTheme.SUCCESS_BORDER, 5.0f, 0, 1.0f);
+			ImGuiIcons.draw(dl, "check", wx + pad + 11.0f, fileY + (fileH - 13.0f) * 0.5f, 13.0f, ImGuiTheme.SUCCESS);
+			String fileName = outputFile == null ? "" : outputFile.getFileName().toString();
+			ImGui.pushFont(ImGuiBackend.fontMedium());
+			dl.pushClipRect(wx + pad + 31.0f, fileY, wx + pad + innerW - 10.0f, fileY + fileH, true);
+			dl.addText(wx + pad + 32.0f, fileY + (fileH - ImGui.getTextLineHeight()) * 0.5f, ImGuiTheme.TEXT, fileName);
+			dl.popClipRect();
+			ImGui.popFont();
+			ImGui.setCursorScreenPos(wx + pad, fileY);
+			ImGui.invisibleButton("##ec_file_hover", innerW, fileH);
+			if (!fileName.isEmpty()) {
+				ImGuiTheme.tooltip(outputFile != null ? outputFile.toAbsolutePath().toString() : fileName);
+			}
 
-		String stats = String.format(Locale.ROOT, "%.1fs video (%d frames)  \u00B7  %s",
-				videoSeconds, totalFrames, formatSize(fileSizeBytes));
-		StudioDraw.drawText(context, this.textRenderer, stats, contentX + Theme.S4, cardY + Theme.S3 + 16, p.text());
+			float statsY = fileY + fileH + 10.0f;
+			float rowH = 26.0f;
+			float statsH = rowH * 4.0f + 8.0f;
+			dl.addRectFilled(wx + pad, statsY, wx + pad + innerW, statsY + statsH, ImGuiTheme.BG_CARD, 5.0f);
+			dl.addRect(wx + pad, statsY, wx + pad + innerW, statsY + statsH, ImGuiTheme.BORDER, 5.0f, 0, 1.0f);
 
-		String details = String.format(Locale.ROOT, "Encoder: %s  \u00B7  Render time: %s",
-				encoderId, ExportProgressOverlay.formatDuration(elapsedMs));
-		StudioDraw.drawText(context, this.textRenderer, details, contentX + Theme.S4, cardY + Theme.S3 + 32, p.textDim());
+			drawStatRow(dl, wx + pad, statsY + 4.0f, innerW, rowH, "Duration",
+					String.format(Locale.ROOT, "%.1fs (%d frames)", videoSeconds, totalFrames), true);
+			drawStatRow(dl, wx + pad, statsY + 4.0f + rowH, innerW, rowH, "File Size",
+					formatSize(fileSizeBytes), true);
+			drawStatRow(dl, wx + pad, statsY + 4.0f + rowH * 2.0f, innerW, rowH, "Encoder",
+					encoderId.isEmpty() ? "--" : encoderId, true);
+			drawStatRow(dl, wx + pad, statsY + 4.0f + rowH * 3.0f, innerW, rowH, "Render Time",
+					ExportProgressOverlay.formatDuration(elapsedMs), false);
+
+			dl.addLine(wx, wy + winH - 52.0f, wx + winW, wy + winH - 52.0f, ImGuiTheme.BORDER, 1.0f);
+
+			float gap = 8.0f;
+			float bw = (innerW - gap * 2.0f) / 3.0f;
+			ImGui.setCursorPos(pad, winH - 42.0f);
+			if (ImGuiTheme.chromeButton("##ec_dir", "folder", "Open Folder", bw, 30.0f, ImGuiTheme.ButtonKind.SUBTLE)) {
+				if (outputFile != null && outputFile.getParent() != null) {
+					Util.getOperatingSystem().open(outputFile.getParent().toFile());
+				}
+			}
+			ImGui.sameLine(0.0f, gap);
+			if (ImGuiTheme.chromeButton("##ec_vid", "play", "Open Video", bw, 30.0f, ImGuiTheme.ButtonKind.SUBTLE)) {
+				if (outputFile != null && Files.isRegularFile(outputFile)) {
+					Util.getOperatingSystem().open(outputFile.toFile());
+				}
+			}
+			ImGui.sameLine(0.0f, gap);
+			if (ImGuiTheme.chromeButton("##ec_done", null, "Done", bw, 30.0f, ImGuiTheme.ButtonKind.PRIMARY)) {
+				close();
+			}
+		}
+		ImGui.end();
+		ImGui.popStyleColor();
+		ImGui.popStyleVar();
+		if (closeClicked) {
+			close();
+		}
+	}
+
+	private static void drawStatRow(
+			ImDrawList dl, float x, float y, float w, float h, String label, String value, boolean divider) {
+		ImGui.pushFont(ImGuiBackend.fontSmall());
+		dl.addText(x + 12.0f, y + (h - ImGui.getTextLineHeight()) * 0.5f, ImGuiTheme.TEXT_MUTED, label);
+		ImGui.popFont();
+		ImGui.pushFont(ImGuiBackend.fontMonoSmall());
+		float vw = ImGui.calcTextSize(value).x;
+		dl.addText(x + w - 12.0f - vw, y + (h - ImGui.getTextLineHeight()) * 0.5f, ImGuiTheme.TEXT, value);
+		ImGui.popFont();
+		if (divider) {
+			dl.addLine(x + 10.0f, y + h, x + w - 10.0f, y + h, ImGuiTheme.abgr(0x0BFFFFFF), 1.0f);
+		}
 	}
 
 	private static String formatSize(long bytes) {

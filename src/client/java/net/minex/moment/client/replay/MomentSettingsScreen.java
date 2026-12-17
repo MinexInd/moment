@@ -1,33 +1,31 @@
 package net.minex.moment.client.replay;
 
-import net.minecraft.client.gui.DrawContext;
+import imgui.ImDrawList;
+import imgui.ImGui;
+import imgui.flag.ImGuiCol;
+import imgui.flag.ImGuiCond;
+import imgui.flag.ImGuiWindowFlags;
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.text.Text;
 import net.minex.moment.client.MomentClient;
-import net.minex.moment.client.ui.StudioDraw;
-import net.minex.moment.client.ui.core.Palette;
-import net.minex.moment.client.ui.core.TextFit;
-import net.minex.moment.client.ui.core.Theme;
-import net.minex.moment.client.ui.widget.StudioButton;
-import net.minex.moment.client.ui.widget.StudioCheckbox;
+import net.minex.moment.client.imgui.ImGuiBackend;
+import net.minex.moment.client.imgui.ImGuiScreen;
+import net.minex.moment.client.imgui.ImGuiTheme;
 
-/**
- * Clean centered modal card for recording, Instant Clip buffer length, and HUD placement.
- */
-public final class MomentSettingsScreen extends Screen {
+public final class MomentSettingsScreen extends ImGuiScreen {
 	private static final int[] SHADOW_DURATIONS = {15, 30, 60, 120, 300};
+	private static final String[] SHADOW_LABELS = {"15s", "30s", "60s", "2m", "5m"};
+	private static final String[] HUD_LABELS = {"Top-Right", "Top-Left", "Hidden"};
+
+	private enum Tab { GENERAL, CONTROLS, CREDITS }
 
 	private final Screen parent;
 	private boolean autoRecord;
 	private boolean shadowMode;
 	private int shadowDurationSec;
 	private MomentClient.HudPosition hudPosition;
-
-	private StudioButton lengthBtn;
-	private StudioButton hudPosBtn;
-
-	private int modalX, modalY, modalW, modalH;
-	private int shortcutsY, shortcutsH;
+	private Tab tab = Tab.GENERAL;
 
 	public MomentSettingsScreen(Screen parent) {
 		super(Text.translatableWithFallback("moment.settings.title", "Moment Settings"));
@@ -39,62 +37,6 @@ public final class MomentSettingsScreen extends Screen {
 		this.hudPosition = current.hudPosition();
 	}
 
-	@Override
-	protected void init() {
-		int center = this.width / 2;
-		modalW = Math.min(380, this.width - Theme.S5 * 2);
-		boolean compact = this.height < 295;
-		shortcutsH = compact ? 0 : 108;
-		modalH = 44 + 16 + Theme.CONTROL_H * 4 + Theme.S2 * 3
-				+ (compact ? 0 : Theme.S3 + shortcutsH)
-				+ Theme.S4 + Theme.CONTROL_H + Theme.S4;
-		modalX = center - modalW / 2;
-		modalY = Math.max(Theme.S2, (this.height - modalH) / 2);
-
-		int pad = Theme.S5;
-		int x = modalX + pad;
-		int w = modalW - pad * 2;
-		int y = modalY + 60;
-
-		addDrawableChild(new StudioCheckbox(x, y, w, Theme.CONTROL_H,
-				Text.literal("Auto-record when joining a world"), autoRecord, on -> {
-					autoRecord = on;
-					save();
-				}));
-		y += Theme.CONTROL_H + Theme.S2;
-
-		addDrawableChild(new StudioCheckbox(x, y, w, Theme.CONTROL_H,
-				Text.literal("Instant Clip / Shadow buffer"), shadowMode, on -> {
-					shadowMode = on;
-					save();
-				}));
-		y += Theme.CONTROL_H + Theme.S2;
-
-		lengthBtn = addDrawableChild(new StudioButton(x, y, w, Theme.CONTROL_H, shadowLengthLabel(),
-				StudioButton.Style.DEFAULT, () -> {
-					shadowDurationSec = nextDuration(shadowDurationSec);
-					lengthBtn.setMessage(shadowLengthLabel());
-					save();
-				}));
-		y += Theme.CONTROL_H + Theme.S2;
-
-		hudPosBtn = addDrawableChild(new StudioButton(x, y, w, Theme.CONTROL_H, hudPosLabel(),
-				StudioButton.Style.DEFAULT, () -> {
-					hudPosition = hudPosition.next();
-					hudPosBtn.setMessage(hudPosLabel());
-					save();
-				}));
-		y += Theme.CONTROL_H + Theme.S3;
-
-		shortcutsY = y;
-
-		int doneW = 120;
-		addDrawableChild(new StudioButton(center - doneW / 2, modalY + modalH - Theme.S4 - Theme.CONTROL_H,
-				doneW, Theme.CONTROL_H,
-				Text.translatableWithFallback("moment.settings.done", "Done"),
-				StudioButton.Style.PRIMARY, this::close));
-	}
-
 	private void save() {
 		MomentClient.updateSettings(new MomentClient.MomentSettings(
 				autoRecord, shadowMode, shadowDurationSec, hudPosition));
@@ -103,65 +45,166 @@ public final class MomentSettingsScreen extends Screen {
 	@Override
 	public void close() {
 		save();
-		this.client.setScreen(parent);
+		if (this.client != null) {
+			this.client.setScreen(parent);
+		}
 	}
 
 	@Override
-	public void render(DrawContext context, int mouseX, int mouseY, float deltaTicks) {
-		Palette p = Theme.p();
-		int pad = Theme.S5;
-		int contentX = modalX + pad;
-		int contentW = modalW - pad * 2;
+	public void buildImGui(MinecraftClient client) {
+		float dw = ImGui.getIO().getDisplaySizeX();
+		float dh = ImGui.getIO().getDisplaySizeY();
+		ImDrawList bg = ImGui.getBackgroundDrawList();
+		bg.addRectFilled(0, 0, dw, dh, ImGuiTheme.SCRIM);
 
-		StudioDraw.drawCardWithShadow(context, modalX, modalY, modalW, modalH, p.surface0(), p.borderStrong());
-		StudioDraw.drawText(context, this.textRenderer, this.title.getString(), contentX, modalY + Theme.S4, p.text());
-		StudioDraw.drawText(context, this.textRenderer,
-				TextFit.ellipsize("Recording, Instant Clip buffer, and HUD placement", contentW, this.textRenderer::getWidth),
-				contentX, modalY + Theme.S4 + 12, p.textDim());
+		float winW = Math.min(640.0f, Math.max(480.0f, dw - 64.0f));
+		float winH = Math.min(430.0f, Math.max(320.0f, dh - 64.0f));
+		ImGui.setNextWindowPos((dw - winW) * 0.5f, (dh - winH) * 0.5f, ImGuiCond.Always);
+		ImGui.setNextWindowSize(winW, winH, ImGuiCond.Always);
 
-		StudioDraw.drawSectionHeader(context, this.textRenderer, "Capture", contentX, modalY + 44, contentW);
+		int flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove
+				| ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoSavedSettings
+				| ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
 
-		if (shortcutsH > 0) {
-			StudioDraw.drawCard(context, contentX, shortcutsY, contentW, shortcutsH, p.surface1(), p.border());
-			StudioDraw.drawSectionHeader(context, this.textRenderer, "Quick Controls",
-					contentX + Theme.S3, shortcutsY + Theme.S3, contentW - Theme.S3 * 2);
-			String recKey = MomentClient.recordKeyLabel();
-			String[] lines = {
-					recKey + "   Start / Stop Recording (or Shift+R)",
-					"F9   Save Instant Clip (last " + shadowDurationSec + "s)",
-					"F8   Drop Highlight Bookmark",
-					"F10  Open Moment Library",
-					"Studio:  V Toggle POV  |  K Keyframe  |  Ctrl+B Split"
-			};
-			int ly = shortcutsY + 26;
-			int avail = contentW - Theme.S3 * 2;
-			for (String line : lines) {
-				if (ly + 11 < shortcutsY + shortcutsH) {
-					StudioDraw.drawText(context, this.textRenderer,
-							TextFit.ellipsize(line, avail, this.textRenderer::getWidth),
-							contentX + Theme.S3, ly, p.textDim());
-					ly += 15;
+		ImGui.pushStyleVar(imgui.flag.ImGuiStyleVar.WindowPadding, 0.0f, 0.0f);
+		ImGui.pushStyleColor(ImGuiCol.Border, ImGuiTheme.BORDER_STRONG);
+		boolean closeClicked = false;
+		if (ImGui.begin("##moment_settings", flags)) {
+			ImGuiTheme.drawWindowShadow();
+			float headerH = 38.0f;
+			closeClicked = ImGuiTheme.windowHeader("##set_hdr", "gear", "Moment Settings", headerH);
+
+			ImGui.setCursorPos(0.0f, headerH + 1.0f);
+			String[] tabNames = {"General", "Controls", "Credits"};
+			int nextTab = ImGuiTheme.underlineTabs("##settings_tabs", tabNames, tab.ordinal(), 30.0f);
+			if (nextTab != tab.ordinal()) {
+				tab = Tab.values()[nextTab];
+			}
+
+			ImGui.setCursorPos(16.0f, headerH + 40.0f);
+			ImGui.pushStyleColor(ImGuiCol.ChildBg, 0x00000000);
+			if (ImGui.beginChild("##settings_body", winW - 32.0f, winH - headerH - 92.0f, false)) {
+				switch (tab) {
+					case GENERAL -> drawGeneralTab();
+					case CONTROLS -> drawControlsTab();
+					case CREDITS -> drawCreditsTab();
 				}
 			}
-		}
+			ImGui.endChild();
+			ImGui.popStyleColor();
 
-		super.render(context, mouseX, mouseY, deltaTicks);
-	}
-
-	private Text shadowLengthLabel() {
-		return Text.literal("Instant Clip Length: " + shadowDurationSec + "s");
-	}
-
-	private Text hudPosLabel() {
-		return Text.literal("Recording HUD Pill: " + hudPosition.label());
-	}
-
-	private static int nextDuration(int current) {
-		for (int val : SHADOW_DURATIONS) {
-			if (current < val) {
-				return val;
+			ImDrawList dl = ImGui.getWindowDrawList();
+			float wy = ImGui.getWindowPosY();
+			float wx = ImGui.getWindowPosX();
+			dl.addLine(wx, wy + winH - 48.0f, wx + winW, wy + winH - 48.0f, ImGuiTheme.BORDER, 1.0f);
+			float doneW = 94.0f;
+			ImGui.setCursorPos(winW - doneW - 16.0f, winH - 38.0f);
+			if (ImGuiTheme.chromeButton("##set_done", null, "Done", doneW, 30.0f, ImGuiTheme.ButtonKind.PRIMARY)) {
+				close();
 			}
 		}
-		return SHADOW_DURATIONS[0];
+		ImGui.end();
+		ImGui.popStyleColor();
+		ImGui.popStyleVar();
+		if (closeClicked) {
+			close();
+		}
+	}
+
+	private void drawGeneralTab() {
+		ImGuiTheme.sectionTitle("sliders", "Capture & HUD");
+		ImGui.spacing();
+
+		boolean nextAuto = ImGuiTheme.toggleSwitch("##auto_rec", "Auto-record when joining a world", autoRecord);
+		if (nextAuto != autoRecord) {
+			autoRecord = nextAuto;
+			save();
+		}
+		ImGui.textColored(ImGuiTheme.TEXT_MUTED, "Starts capturing in the background so you never miss a moment.");
+		ImGui.spacing();
+
+		boolean nextShadow = ImGuiTheme.toggleSwitch("##shadow_mode", "Instant Clip / Shadow buffer", shadowMode);
+		if (nextShadow != shadowMode) {
+			shadowMode = nextShadow;
+			save();
+		}
+		ImGui.textColored(ImGuiTheme.TEXT_MUTED, "Keeps a rolling buffer ready for F9 Instant Clips.");
+		ImGui.spacing();
+		ImGui.separator();
+		ImGui.spacing();
+
+		ImGui.textColored(ImGuiTheme.TEXT_DIM, "Instant Clip Length");
+		int durIdx = 0;
+		for (int i = 0; i < SHADOW_DURATIONS.length; i++) {
+			if (SHADOW_DURATIONS[i] == shadowDurationSec) {
+				durIdx = i;
+				break;
+			}
+		}
+		int newDurIdx = ImGuiTheme.segmentedTabs("##shadow_len", SHADOW_LABELS, durIdx, 28.0f);
+		if (newDurIdx != durIdx) {
+			shadowDurationSec = SHADOW_DURATIONS[newDurIdx];
+			save();
+		}
+
+		ImGui.spacing();
+		ImGui.textColored(ImGuiTheme.TEXT_DIM, "Recording HUD Pill Position");
+		int posIdx = hudPosition.ordinal();
+		int newPosIdx = ImGuiTheme.segmentedTabs("##hud_pos", HUD_LABELS, posIdx, 28.0f);
+		if (newPosIdx != posIdx) {
+			hudPosition = MomentClient.HudPosition.values()[newPosIdx];
+			save();
+		}
+	}
+
+	private void drawControlsTab() {
+		ImGuiTheme.sectionTitle("camera", "Quick Controls");
+		ImGui.spacing();
+		String recKey = MomentClient.recordKeyLabel();
+		drawShortcutRow(recKey + " / Shift+R", "Start or stop & save recording");
+		drawShortcutRow("F9", "Save Instant Clip (last " + shadowDurationSec + "s)");
+		drawShortcutRow("F8", "Drop highlight bookmark");
+		drawShortcutRow("F10", "Open Moment Replay Library");
+		ImGui.spacing();
+		ImGui.separator();
+		ImGui.spacing();
+		ImGui.textColored(ImGuiTheme.TEXT_DIM, "Studio Editor");
+		drawShortcutRow("Space / J", "Play / Pause replay");
+		drawShortcutRow("V", "Toggle Free Cam <-> Player POV");
+		drawShortcutRow("K", "Add camera path keyframe");
+		drawShortcutRow("Ctrl+B", "Split clip at playhead");
+		drawShortcutRow("Ctrl+Z", "Undo last timeline edit");
+		drawShortcutRow("F1", "Clean preview (hide editor chrome)");
+	}
+
+	private static void drawShortcutRow(String key, String desc) {
+		ImGui.pushFont(ImGuiBackend.fontMono());
+		ImGui.textColored(ImGuiTheme.ACCENT_GLOW, key);
+		ImGui.popFont();
+		ImGui.sameLine(154.0f);
+		ImGui.textColored(ImGuiTheme.TEXT_DIM, desc);
+	}
+
+	private static void drawCreditsTab() {
+		ImGuiTheme.sectionTitle("info", "Open-Source Credits");
+		ImGui.spacing();
+		drawCredit("Dear ImGui", "MIT License", "Omar Cornut (ocornut/imgui)");
+		drawCredit("imgui-java", "MIT License", "SpaiR (SpaiR/imgui-java)");
+		drawCredit("Inter", "SIL OFL 1.1", "Rasmus Andersson (rsms/inter)");
+		drawCredit("JetBrains Mono", "SIL OFL 1.1", "JetBrains s.r.o.");
+		drawCredit("zstd-jni", "BSD 2-Clause", "luben/zstd-jni");
+		drawCredit("JCTools", "Apache 2.0", "JCTools/JCTools");
+		ImGui.spacing();
+		ImGui.textColored(ImGuiTheme.TEXT_MUTED, "Full license texts are bundled in META-INF/licenses/ inside the mod JAR.");
+	}
+
+	private static void drawCredit(String name, String license, String author) {
+		ImGui.pushFont(ImGuiBackend.fontSemiBold());
+		ImGui.textColored(ImGuiTheme.TEXT, name);
+		ImGui.popFont();
+		ImGui.sameLine(170.0f);
+		ImGui.textColored(ImGuiTheme.ACCENT_GLOW, license);
+		ImGui.sameLine(292.0f);
+		ImGui.textColored(ImGuiTheme.TEXT_DIM, author);
 	}
 }
