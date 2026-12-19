@@ -36,6 +36,7 @@ import net.minex.moment.capture.CaptureSession;
 import net.minex.moment.capture.ClientboundCapture;
 import net.minex.moment.client.export.ExportSettingsScreen;
 import net.minex.moment.client.export.ReplayExporter;
+import net.minex.moment.client.imgui.ImGuiBackend;
 import net.minex.moment.client.replay.CameraMode;
 import net.minex.moment.client.replay.RenderSettingsScreen;
 import net.minex.moment.client.replay.ReplayCameraController;
@@ -47,7 +48,6 @@ import net.minex.moment.client.replay.ReplayPlayback;
 import net.minex.moment.client.replay.ReplayPlayerController;
 import net.minex.moment.client.replay.ReplayProject;
 import net.minex.moment.client.replay.MomentSettingsScreen;
-import net.minex.moment.client.ui.widget.StudioButton;
 import net.minex.moment.replay.ReplayProof;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
@@ -135,6 +135,7 @@ public class MomentClient implements ClientModInitializer {
 		ClientboundCapture.setConfig(settings.toCaptureConfig());
 		ClientboundCapture.setContextProvider(() -> currentContext(MinecraftClient.getInstance()));
 		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+			ImGuiBackend.shutdown();
 			ReplayManager.restoreOnShutdown(client);
 			ClientboundCapture.onClientStopping();
 		});
@@ -305,9 +306,10 @@ public class MomentClient implements ClientModInitializer {
 
 		ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
 			if (screen instanceof TitleScreen || screen instanceof GameMenuScreen) {
-				Screens.getButtons(screen).add(new StudioButton(scaledWidth - 114, 8, 106, 20,
-						Text.translatable("moment.replays"), StudioButton.Style.PRIMARY,
-						() -> client.setScreen(new ReplayListScreen(screen))));
+				Screens.getButtons(screen).add(ButtonWidget.builder(
+						Text.translatable("moment.replays"),
+						b -> client.setScreen(new ReplayListScreen(screen)))
+						.dimensions(scaledWidth - 114, 8, 106, 20).build());
 			}
 			if (screen instanceof GameMenuScreen) {
 				addGameMenuControls(client, screen, scaledWidth);
@@ -443,66 +445,65 @@ public class MomentClient implements ClientModInitializer {
 		int w = 106;
 
 		if (ReplayExporter.isRunning()) {
-			Screens.getButtons(screen).add(new StudioButton(x, y, w, 20,
-					Text.translatable("moment.menu.cancel_export"), StudioButton.Style.DANGER, () -> {
+			Screens.getButtons(screen).add(ButtonWidget.builder(
+					Text.translatable("moment.menu.cancel_export"), b -> {
 						ReplayExporter.cancel(client);
 						client.setScreen(null);
-					}));
+					}).dimensions(x, y, w, 20).build());
 			y += 24;
 		}
 		ReplayPlayback playback = ReplayManager.active();
 		if (playback != null) {
-			Screens.getButtons(screen).add(new StudioButton(x, y, w, 20,
+			Screens.getButtons(screen).add(ButtonWidget.builder(
 					Text.translatableWithFallback("moment.menu.open_editor", "Open Studio Editor"),
-					StudioButton.Style.DEFAULT, () -> client.setScreen(new ReplayEditorScreen())));
+					b -> client.setScreen(new ReplayEditorScreen())).dimensions(x, y, w, 20).build());
 			y += 24;
-			StudioButton[] camBtn = new StudioButton[1];
-			camBtn[0] = new StudioButton(x, y, w, 20,
-					Text.literal("Camera: " + ReplayCameraController.mode().fallback()),
-					StudioButton.Style.DEFAULT, () -> {
+			ButtonWidget[] camBtn = new ButtonWidget[1];
+			camBtn[0] = ButtonWidget.builder(
+					Text.literal("Camera: " + ReplayCameraController.mode().fallback()), b -> {
 						ReplayCameraController.cycleMode(client);
 						camBtn[0].setMessage(Text.literal("Camera: " + ReplayCameraController.mode().fallback()));
-					});
+					}).dimensions(x, y, w, 20).build();
 			Screens.getButtons(screen).add(camBtn[0]);
 			y += 24;
-			Screens.getButtons(screen).add(new StudioButton(x, y, w, 20,
+			Screens.getButtons(screen).add(ButtonWidget.builder(
 					Text.translatable(playback.isPaused() ? "moment.menu.resume_replay" : "moment.menu.pause_replay"),
-					StudioButton.Style.DEFAULT, () -> {
+					b -> {
 						playback.togglePaused();
 						client.setScreen(null);
-					}));
+					}).dimensions(x, y, w, 20).build());
 			y += 24;
-			StudioButton[] speedBtn = new StudioButton[1];
-			speedBtn[0] = new StudioButton(x, y, w, 20, speedLabel(playback.speed()),
-					StudioButton.Style.DEFAULT, () -> {
-						playback.setSpeed(nextSpeed(playback.speed()));
-						speedBtn[0].setMessage(speedLabel(playback.speed()));
-					});
+			ButtonWidget[] speedBtn = new ButtonWidget[1];
+			speedBtn[0] = ButtonWidget.builder(speedLabel(playback.speed()), b -> {
+				playback.setSpeed(nextSpeed(playback.speed()));
+				speedBtn[0].setMessage(speedLabel(playback.speed()));
+			}).dimensions(x, y, w, 20).build();
 			Screens.getButtons(screen).add(speedBtn[0]);
 			y += 24;
-			Screens.getButtons(screen).add(new StudioButton(x, y, w, 20,
-					Text.translatable("moment.replays.render"), StudioButton.Style.DEFAULT,
-					() -> client.setScreen(new RenderSettingsScreen(screen,
-							ReplayManager.activeFile(), ReplayManager.activeReplayId(), playback.clockMs()))));
+			Screens.getButtons(screen).add(ButtonWidget.builder(
+					Text.translatable("moment.replays.render"),
+					b -> client.setScreen(new RenderSettingsScreen(screen,
+							ReplayManager.activeFile(), ReplayManager.activeReplayId(), playback.clockMs())))
+					.dimensions(x, y, w, 20).build());
 			y += 24;
-			Screens.getButtons(screen).add(new StudioButton(x, y, w, 20,
-					Text.translatable("moment.replays.export"), StudioButton.Style.DEFAULT, () -> {
+			Screens.getButtons(screen).add(ButtonWidget.builder(
+					Text.translatable("moment.replays.export"), b -> {
 						ReplayProject project = ReplayManager.activeProject();
 						long dur = playback.durationMs();
 						client.setScreen(new ExportSettingsScreen(screen, ReplayManager.activeFile(), dur, project));
-					}));
+					}).dimensions(x, y, w, 20).build());
 			y += 24;
-			Screens.getButtons(screen).add(new StudioButton(x, y, w, 20,
-					Text.translatable("moment.menu.restart_replay"), StudioButton.Style.SUBTLE, () -> {
+			Screens.getButtons(screen).add(ButtonWidget.builder(
+					Text.translatable("moment.menu.restart_replay"), b -> {
 						ReplayManager.restart(client);
 						client.setScreen(null);
-					}));
+					}).dimensions(x, y, w, 20).build());
 			y += 24;
-			Screens.getButtons(screen).add(new StudioButton(x, y, w, 20,
-					Text.translatable("moment.menu.exit_replay"), StudioButton.Style.DANGER, () -> {
+			Screens.getButtons(screen).add(ButtonWidget.builder(
+					Text.translatable("moment.menu.exit_replay"), b -> {
 						ReplayManager.stop(client, true);
 						client.setScreen(new TitleScreen());
-					}));
+					}).dimensions(x, y, w, 20).build());
 			y += 24;
 			Screens.getButtons(screen).add(new TimelineSlider(x, y, w, 20, playback));
 			return;
@@ -512,36 +513,35 @@ public class MomentClient implements ClientModInitializer {
 		boolean sessionAlive = session != null && !session.isClosed();
 		boolean recording = sessionAlive && session.isRecordingActive();
 		if (!recording) {
-			Screens.getButtons(screen).add(new StudioButton(x, y, w, 20,
-					Text.translatable("moment.menu.start_recording"), StudioButton.Style.PRIMARY, () -> {
+			Screens.getButtons(screen).add(ButtonWidget.builder(
+					Text.translatable("moment.menu.start_recording"), b -> {
 						toggleRecording(client);
 						client.setScreen(null);
-					}));
+					}).dimensions(x, y, w, 20).build());
 			y += 24;
 			if (sessionAlive && settings.shadowMode()) {
-				Screens.getButtons(screen).add(new StudioButton(x, y, w, 20,
-						Text.literal("Save Clip (" + settings.shadowDurationSec() + "s)"),
-						StudioButton.Style.DEFAULT, () -> {
+				Screens.getButtons(screen).add(ButtonWidget.builder(
+						Text.literal("Save Clip (" + settings.shadowDurationSec() + "s)"), b -> {
 							triggerShadowClip(client);
 							client.setScreen(null);
-						}));
+						}).dimensions(x, y, w, 20).build());
 				y += 24;
 			}
-			Screens.getButtons(screen).add(new StudioButton(x, y, w, 20,
-					Text.literal("Settings"), StudioButton.Style.SUBTLE,
-					() -> client.setScreen(new MomentSettingsScreen(screen))));
+			Screens.getButtons(screen).add(ButtonWidget.builder(
+					Text.literal("Settings"),
+					b -> client.setScreen(new MomentSettingsScreen(screen))).dimensions(x, y, w, 20).build());
 			return;
 		}
 
-		Screens.getButtons(screen).add(new StudioButton(x, y, w, 20,
-				Text.translatable("moment.menu.finish_recording"), StudioButton.Style.PRIMARY, () -> {
+		Screens.getButtons(screen).add(ButtonWidget.builder(
+				Text.translatable("moment.menu.finish_recording"), b -> {
 					toggleRecording(client);
 					client.setScreen(null);
-				}));
+				}).dimensions(x, y, w, 20).build());
 		y += 24;
-		Screens.getButtons(screen).add(new StudioButton(x, y, w, 20,
+		Screens.getButtons(screen).add(ButtonWidget.builder(
 				Text.translatable(session.isPaused() ? "moment.menu.resume_recording" : "moment.menu.pause_recording"),
-				StudioButton.Style.DEFAULT, () -> {
+				b -> {
 					boolean nextPaused = !session.isPaused();
 					session.setPaused(nextPaused);
 					MomentHud.pushToast(
@@ -549,30 +549,28 @@ public class MomentClient implements ClientModInitializer {
 							nextPaused ? "Open Pause menu to resume" : "Capturing gameplay",
 							nextPaused ? 0xFFFFB454 : 0xFFFF5555);
 					client.setScreen(null);
-				}));
+				}).dimensions(x, y, w, 20).build());
 		y += 24;
-		Screens.getButtons(screen).add(new StudioButton(x, y, w, 20,
-				Text.translatableWithFallback("moment.menu.bookmark", "Drop Bookmark"),
-				StudioButton.Style.DEFAULT, () -> {
+		Screens.getButtons(screen).add(ButtonWidget.builder(
+				Text.translatableWithFallback("moment.menu.bookmark", "Drop Bookmark"), b -> {
 					triggerBookmark(client);
 					client.setScreen(null);
-				}));
+				}).dimensions(x, y, w, 20).build());
 		y += 24;
 		if (settings.shadowMode()) {
-			Screens.getButtons(screen).add(new StudioButton(x, y, w, 20,
-					Text.literal("Save Clip (" + settings.shadowDurationSec() + "s)"),
-					StudioButton.Style.DEFAULT, () -> {
+			Screens.getButtons(screen).add(ButtonWidget.builder(
+					Text.literal("Save Clip (" + settings.shadowDurationSec() + "s)"), b -> {
 						triggerShadowClip(client);
 						client.setScreen(null);
-					}));
+					}).dimensions(x, y, w, 20).build());
 			y += 24;
 		}
-		Screens.getButtons(screen).add(new StudioButton(x, y, w, 20,
-				Text.literal("Settings"), StudioButton.Style.SUBTLE,
-				() -> client.setScreen(new MomentSettingsScreen(screen))));
+		Screens.getButtons(screen).add(ButtonWidget.builder(
+				Text.literal("Settings"),
+				b -> client.setScreen(new MomentSettingsScreen(screen))).dimensions(x, y, w, 20).build());
 		y += 24;
-		Screens.getButtons(screen).add(new StudioButton(x, y, w, 20,
-				Text.translatable("moment.menu.cancel_recording"), StudioButton.Style.DANGER, () ->
+		Screens.getButtons(screen).add(ButtonWidget.builder(
+				Text.translatable("moment.menu.cancel_recording"), b ->
 						client.setScreen(new ConfirmScreen(confirmed -> {
 							if (confirmed) {
 								if (ClientboundCapture.cancelActiveClip()) {
@@ -586,7 +584,7 @@ public class MomentClient implements ClientModInitializer {
 								client.setScreen(screen);
 							}
 						}, Text.translatable("moment.confirm_cancel.title"),
-								Text.translatable("moment.confirm_cancel.message")))));
+								Text.translatable("moment.confirm_cancel.message")))).dimensions(x, y, w, 20).build());
 	}
 
 	private static final class TimelineSlider extends SliderWidget {
@@ -607,26 +605,27 @@ public class MomentClient implements ClientModInitializer {
 				value = Math.min(1.0, playback.clockMs() / (double) playback.durationMs());
 			}
 			updateMessage();
-			net.minex.moment.client.ui.core.Palette p = net.minex.moment.client.ui.core.Theme.p();
 			int sx = getX();
 			int sy = getY();
 			int sw = getWidth();
 			int sh = getHeight();
-			int border = this.isHovered() ? p.borderStrong() : p.border();
-			net.minex.moment.client.ui.StudioDraw.drawControl(context, sx, sy, sw, sh, p.surface1(), border);
+			int border = this.isHovered() ? 0xFF2D4068 : 0xFF1F2D4A;
+			context.fill(sx, sy, sx + sw, sy + sh, 0xF012192A);
+			context.fill(sx, sy, sx + sw, sy + 1, border);
+			context.fill(sx, sy + sh - 1, sx + sw, sy + sh, border);
+			context.fill(sx, sy, sx + 1, sy + sh, border);
+			context.fill(sx + sw - 1, sy, sx + sw, sy + sh, border);
 			int fillW = Math.max(0, Math.round((sw - 4) * (float) this.value));
 			if (fillW > 0) {
-				net.minex.moment.client.ui.StudioDraw.drawRoundedRect(
-						context, sx + 2, sy + 2, fillW, sh - 4, 2, p.accentSoft());
+				context.fill(sx + 2, sy + 2, sx + 2 + fillW, sy + sh - 2, 0x442563EB);
 			}
 			int kx = sx + 2 + Math.max(0, Math.min(sw - 6, fillW - 1));
-			net.minex.moment.client.ui.StudioDraw.drawRoundedRect(
-					context, kx, sy + 3, 2, sh - 6, 1, p.accent());
+			context.fill(kx, sy + 3, kx + 2, sy + sh - 3, 0xFF38BDF8);
 			net.minecraft.client.font.TextRenderer font = MinecraftClient.getInstance().textRenderer;
 			String txt = getMessage().getString();
 			int tx = sx + Math.max(2, (sw - font.getWidth(txt)) / 2);
 			int ty = sy + (sh - font.fontHeight) / 2 + 1;
-			net.minex.moment.client.ui.StudioDraw.drawText(context, font, txt, tx, ty, p.text());
+			context.drawTextWithShadow(font, txt, tx, ty, 0xFFEEF2FF);
 		}
 
 		@Override
