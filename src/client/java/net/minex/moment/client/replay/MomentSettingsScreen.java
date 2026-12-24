@@ -161,7 +161,7 @@ public final class MomentSettingsScreen extends ImGuiScreen {
 		ImGuiTheme.sectionTitle("camera", "Quick Controls");
 		ImGui.spacing();
 		String recKey = MomentClient.recordKeyLabel();
-		drawShortcutRow(recKey + " / Shift+R", "Start or stop & save recording");
+		drawShortcutRow(recKey, "Start or stop & save recording");
 		drawShortcutRow("F9", "Save Instant Clip (last " + shadowDurationSec + "s)");
 		drawShortcutRow("F8", "Drop highlight bookmark");
 		drawShortcutRow("F10", "Open Moment Replay Library");
@@ -170,9 +170,10 @@ public final class MomentSettingsScreen extends ImGuiScreen {
 		ImGui.spacing();
 		ImGui.textColored(ImGuiTheme.TEXT_DIM, "Studio Editor");
 		drawShortcutRow("Space / J", "Play / Pause replay");
-		drawShortcutRow("V", "Toggle Free Cam <-> Player POV");
-		drawShortcutRow("K", "Add camera path keyframe");
-		drawShortcutRow("Ctrl+B", "Split clip at playhead");
+		drawShortcutRow("O", "Cycle playback speed");
+		drawShortcutRow("V / Shift+V", "Toggle POV / cycle camera mode");
+		drawShortcutRow("S / B / Ctrl+B", "Split clip at playhead");
+		drawShortcutRow("Delete", "Delete selected clip or env keyframe");
 		drawShortcutRow("Ctrl+Z", "Undo last timeline edit");
 		drawShortcutRow("F1", "Clean preview (hide editor chrome)");
 	}
@@ -195,7 +196,7 @@ public final class MomentSettingsScreen extends ImGuiScreen {
 		drawCredit("zstd-jni", "BSD 2-Clause", "luben/zstd-jni");
 		drawCredit("JCTools", "Apache 2.0", "JCTools/JCTools");
 		ImGui.spacing();
-		ImGui.textColored(ImGuiTheme.TEXT_MUTED, "Full license texts are bundled in META-INF/licenses/ inside the mod JAR.");
+		ImGui.textColored(ImGuiTheme.TEXT_MUTED, "See THIRD_PARTY_NOTICES.md and META-INF/licenses/ inside the JAR.");
 	}
 
 	private static void drawCredit(String name, String license, String author) {

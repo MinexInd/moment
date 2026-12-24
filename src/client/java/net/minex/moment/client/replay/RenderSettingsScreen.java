@@ -43,6 +43,9 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 	private int leftTabIndex;
 	private float leftSplitRatio = 0.45f;
 	private List<ResourcePackProfile> cachedPacks;
+	private final String initialShaderPack;
+	private boolean saved;
+	private boolean shaderPreviewed;
 
 	public RenderSettingsScreen(Screen parent, ReplayEntry entry) {
 		this(parent, entry.file(), entry.id(), -1, null);
@@ -63,6 +66,7 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 		this.project = project;
 		RenderProfile loaded = RenderProfiles.load(replayId);
 		this.profile = keyframeMode ? loaded.resolveAt(keyframeAtMs) : loaded;
+		this.initialShaderPack = this.profile.shaderPack;
 		this.shaderPacks = ShaderPacks.list();
 		this.leftTabIndex = ShaderPacks.available() ? 0 : 1;
 	}
@@ -81,6 +85,7 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 		if (!ReplayManager.isActive()) {
 			return;
 		}
+		shaderPreviewed = true;
 		String targetPack = profile.shaderPack;
 		ImGuiBackend.runAfterFrame(() -> {
 			if (targetPack == null) {
@@ -108,6 +113,7 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 	}
 
 	private void save() {
+		saved = true;
 		if (keyframeMode) {
 			RenderProfiles.saveKeyframe(replayId, keyframeAtMs, profile);
 			ReplayManager.refreshKeyframes(this.client);
@@ -147,6 +153,19 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 
 	@Override
 	public void close() {
+		if (!saved && shaderPreviewed && ReplayManager.isActive()) {
+			String revertPack = initialShaderPack;
+			ImGuiBackend.runAfterFrame(() -> {
+				if (revertPack == null) {
+					RenderProfiles.Snapshot baseline = ReplayManager.baselineRenderSnapshot();
+					if (baseline != null && ShaderPacks.wasTouchedInSession()) {
+						ShaderPacks.restoreState(baseline.shaderState());
+					}
+				} else {
+					ShaderPacks.apply(revertPack);
+				}
+			});
+		}
 		if (this.client != null) {
 			this.client.setScreen(parent);
 		}

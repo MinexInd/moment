@@ -16,6 +16,7 @@ import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.screen.ScreenHandler;
 import net.minecraft.screen.slot.SlotActionType;
 import net.minex.moment.capture.ClientboundCapture;
+import net.minex.moment.client.MomentClient;
 import net.minex.moment.client.MomentHud;
 import net.minex.moment.client.export.ExportSettingsScreen;
 import net.minex.moment.client.export.ReplayExporter;
@@ -570,12 +571,13 @@ public final class ReplayGuiController {
 		}
 		switch (keyCode) {
 			case GLFW.GLFW_KEY_ESCAPE -> client.setScreen(new GameMenuScreen(true));
-			case GLFW.GLFW_KEY_M -> client.setScreen(new ReplayEditorScreen());
+			case GLFW.GLFW_KEY_M -> MomentClient.openStudioEditor(client);
 			case GLFW.GLFW_KEY_V -> {
 				ReplayCameraController.toggleSpectatePov(client);
 				MomentHud.pushToast("Camera Mode", ReplayCameraController.mode().fallback(), 0xFF3B82F6);
 			}
 			case GLFW.GLFW_KEY_SPACE, GLFW.GLFW_KEY_J -> playback.togglePaused();
+			case GLFW.GLFW_KEY_O -> MomentClient.cycleReplaySpeed(playback);
 			case GLFW.GLFW_KEY_F10 -> client.setScreen(new ReplayListScreen(null));
 			default -> {
 				// Swallow all other gameplay/GUI keys so replayed screens remain strictly read-only.

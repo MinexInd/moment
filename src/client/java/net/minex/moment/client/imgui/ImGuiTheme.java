@@ -281,22 +281,6 @@ public final class ImGuiTheme {
 		return clicked;
 	}
 
-	public static boolean primaryButton(String label, float width, float height) {
-		return chromeButton("##pb_" + label, null, cleanLabel(label), width, height, ButtonKind.PRIMARY);
-	}
-
-	public static boolean dangerButton(String label, float width, float height) {
-		return chromeButton("##db_" + label, null, cleanLabel(label), width, height, ButtonKind.DANGER);
-	}
-
-	public static boolean subtleButton(String label, float width, float height) {
-		return chromeButton("##sb_" + label, null, cleanLabel(label), width, height, ButtonKind.GHOST);
-	}
-
-	public static boolean ghostIconButton(String id, String icon, String label, float height, boolean active) {
-		return chromeButton(id, icon, label, 0.0f, height, active ? ButtonKind.PRIMARY : ButtonKind.GHOST);
-	}
-
 	public static boolean customCheckbox(String id, String label, boolean value) {
 		float boxS = 15.0f;
 		float rowH = 24.0f;

@@ -229,7 +229,7 @@ final class EditorInspectorPanel {
 					shaderOn = !live.isEmpty();
 				}
 				float togW = 42.0f;
-				if (ImGuiTheme.chromeButton("##sh_pick", null, truncate(label, 22), "chevron_down",
+				if (ImGuiTheme.chromeButton("##sh_pick", null, truncate(label, 22), "chevron_right",
 						w - togW - 4.0f, 27.0f, ImGuiTheme.ButtonKind.SUBTLE)) {
 					editor.openVisuals();
 				}

@@ -209,7 +209,7 @@ public final class ClientboundCapture {
 			if (session.startManualClip(readContext())) {
 				notifyStarted(session.file());
 			} else {
-				notifyError("Could Not Start Recording", "Session closed — rejoin world to record");
+				notifyError("Could Not Start Recording", "Session closed - rejoin world to record");
 			}
 			return CompletableFuture.completedFuture(null);
 		}
@@ -378,7 +378,8 @@ public final class ClientboundCapture {
 			}
 			try {
 				f.get(remMs, TimeUnit.MILLISECONDS);
-			} catch (Exception ignored) {
+			} catch (Exception e) {
+				CaptureLog.LOGGER.debug("pending recording finalizer wait interrupted: {}", e.toString());
 			}
 		}
 	}
@@ -510,7 +511,8 @@ public final class ClientboundCapture {
 				Files.deleteIfExists(partFile);
 				Files.deleteIfExists(sidecar);
 				Files.deleteIfExists(plrSidecar);
-			} catch (IOException ignored) {
+			} catch (IOException delErr) {
+				CaptureLog.LOGGER.debug("could not delete unreadable orphan {}: {}", partFile.getFileName(), delErr.toString());
 			}
 		} catch (RuntimeException e) {
 			// Keep the file: an unchecked parse failure may still be recoverable by a later reader

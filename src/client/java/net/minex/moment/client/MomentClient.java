@@ -31,17 +31,14 @@ import net.minecraft.text.Text;
 import net.minecraft.util.Util;
 import net.minex.moment.capture.CaptureConfig;
 import net.minex.moment.capture.CaptureContextProvider;
-import net.minex.moment.capture.CaptureHealth;
 import net.minex.moment.capture.CaptureSession;
 import net.minex.moment.capture.ClientboundCapture;
 import net.minex.moment.client.export.ExportSettingsScreen;
 import net.minex.moment.client.export.ReplayExporter;
 import net.minex.moment.client.imgui.ImGuiBackend;
-import net.minex.moment.client.replay.CameraMode;
 import net.minex.moment.client.replay.RenderSettingsScreen;
 import net.minex.moment.client.replay.ReplayCameraController;
 import net.minex.moment.client.replay.ReplayEditorScreen;
-import net.minex.moment.client.replay.ReplayGuiController;
 import net.minex.moment.client.replay.ReplayListScreen;
 import net.minex.moment.client.replay.ReplayManager;
 import net.minex.moment.client.replay.ReplayPlayback;
@@ -61,7 +58,6 @@ import java.nio.file.Path;
 public class MomentClient implements ClientModInitializer {
 	private static final Logger LOGGER = LoggerFactory.getLogger("moment");
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-	private static final boolean SELF_TEST = System.getenv("MOMENT_SELFTEST") != null;
 
 	public enum HudPosition {
 		TOP_RIGHT("Top-Right"),
@@ -101,7 +97,6 @@ public class MomentClient implements ClientModInitializer {
 		}
 	}
 
-	private static long selfTestStart;
 	private static String lastDimension = "";
 	private static MomentSettings settings = MomentSettings.DEFAULT;
 	private static KeyBinding recordKey;
@@ -155,7 +150,7 @@ public class MomentClient implements ClientModInitializer {
 		KeyBinding libraryKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
 				"key.moment.replays", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F10, KeyBinding.Category.MISC));
 		KeyBinding recordChordKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.toggle_shift", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_R, KeyBinding.Category.MISC));
+				"key.moment.toggle_shift", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, KeyBinding.Category.MISC));
 		KeyBinding editorKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
 				"key.moment.replay_editor", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_M, KeyBinding.Category.MISC));
 		KeyBinding freecamKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
@@ -186,7 +181,7 @@ public class MomentClient implements ClientModInitializer {
 			@Override
 			public void onClipDiscarded(long durationMs, boolean noPlayFrames) {
 				if (noPlayFrames) {
-					MomentHud.pushToast("Recording Stopped", "World is still loading — nothing captured", 0xFFFFB454);
+					MomentHud.pushToast("Recording Stopped", "World is still loading - nothing captured", 0xFFFFB454);
 				} else {
 					MomentHud.pushToast("Clip Too Short", "Record at least 0.5s to save a clip", 0xFFFFB454);
 				}
@@ -196,7 +191,7 @@ public class MomentClient implements ClientModInitializer {
 			public void onRecordingSaved(Path file) {
 				CaptureSession session = ClientboundCapture.active();
 				if (session != null && !session.isClosed()) {
-					MomentHud.pushToast("Clip Saved — Ready for Next",
+					MomentHud.pushToast("Clip Saved - Ready for Next",
 							file.getFileName().toString(), 0xFF3B82F6);
 				} else {
 					MomentHud.pushToast("Replay Saved", file.getFileName().toString(), 0xFF3B82F6);
@@ -254,18 +249,7 @@ public class MomentClient implements ClientModInitializer {
 					if (client.currentScreen instanceof ReplayEditorScreen) {
 						client.setScreen(null);
 					} else if (client.currentScreen == null) {
-						ReplayProject activeProj = ReplayManager.activeProject();
-						ReplayPlayback pb = ReplayManager.active();
-						if (activeProj != null && activeProj.isNamedProject()) {
-							client.setScreen(new ReplayEditorScreen());
-						} else if (pb != null) {
-							String base = pb.header() != null && pb.header().worldName() != null && !pb.header().worldName().isBlank()
-									? pb.header().worldName()
-									: pb.fileName().replaceFirst("\\.(moment|mrec)$", "");
-							client.setScreen(new ReplayListScreen.CreateProjectScreen(
-									null, pb.file(), ReplayManager.activeReplayId(), base + " Edit",
-									pb.durationMs(), pb.clipOriginMs(), pb.clipEndMs(), base));
-						}
+						openStudioEditor(client);
 					}
 				}
 			}
@@ -289,13 +273,10 @@ public class MomentClient implements ClientModInitializer {
 			while (speedKey.wasPressed()) {
 				ReplayPlayback playback = ReplayManager.active();
 				if (playback != null && !ReplayExporter.isExporting()) {
-					playback.setSpeed(nextSpeed(playback.speed()));
+					cycleReplaySpeed(playback);
 				}
 			}
 			ReplayManager.tick(client);
-			if (SELF_TEST) {
-				selfTest(client);
-			}
 		});
 
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
@@ -702,13 +683,31 @@ public class MomentClient implements ClientModInitializer {
 			MomentHud.pushToast("Capture Not Ready", "Rejoin world to initialize recording", 0xFFFFB454);
 			return;
 		}
-		boolean nextAuto = !settings.autoRecord();
-		updateSettings(new MomentSettings(
-				nextAuto, settings.shadowMode(), settings.shadowDurationSec(), settings.hudPosition()));
-		MomentHud.pushToast(
-				nextAuto ? "Auto-Record: ON" : "Auto-Record: OFF",
-				nextAuto ? "Worlds will record automatically" : "Press " + recordKeyLabel() + " in-world to record",
-				nextAuto ? 0xFF22C55E : 0xFF94A3B8);
+		MomentHud.pushToast("No Active World", "Join a world to start recording", 0xFFFFB454);
+	}
+
+	public static void openStudioEditor(MinecraftClient client) {
+		if (client == null || !ReplayManager.isActive() || ReplayExporter.isExporting()) {
+			return;
+		}
+		ReplayProject activeProj = ReplayManager.activeProject();
+		ReplayPlayback pb = ReplayManager.active();
+		if (activeProj != null && activeProj.isNamedProject()) {
+			client.setScreen(new ReplayEditorScreen());
+		} else if (pb != null) {
+			String base = pb.header() != null && pb.header().worldName() != null && !pb.header().worldName().isBlank()
+					? pb.header().worldName()
+					: pb.fileName().replaceFirst("\\.(moment|mrec)$", "");
+			client.setScreen(new ReplayListScreen.CreateProjectScreen(
+					null, pb.file(), ReplayManager.activeReplayId(), base + " Edit",
+					pb.durationMs(), pb.clipOriginMs(), pb.clipEndMs(), base));
+		}
+	}
+
+	public static void cycleReplaySpeed(ReplayPlayback playback) {
+		if (playback != null) {
+			playback.setSpeed(nextSpeed(playback.speed()));
+		}
 	}
 
 	private static void triggerShadowClip(MinecraftClient client) {
@@ -750,44 +749,5 @@ public class MomentClient implements ClientModInitializer {
 
 	private static void announce(MinecraftClient client, Text text) {
 		client.inGameHud.getChatHud().addMessage(Text.literal("[Moment] ").append(text));
-	}
-
-	private static void selfTest(MinecraftClient client) {
-		long now = System.currentTimeMillis();
-		if (selfTestStart == 0) {
-			selfTestStart = now;
-		}
-		long elapsed = now - selfTestStart;
-		if (elapsed > 5000 && elapsed < 5100) {
-			client.setScreen(new ReplayListScreen(client.currentScreen));
-		}
-		if (elapsed > 7000 && elapsed < 7100) {
-			shot(client, "moment-lib-1.png");
-		}
-		if (elapsed > 8500 && elapsed < 8600) {
-			shot(client, "moment-lib-2.png");
-		}
-		if (elapsed > 9500 && elapsed < 9600) {
-			client.setScreen(null);
-			ReplayManager.playLatest(client);
-		}
-		if (elapsed > 17000 && elapsed < 17100) {
-			shot(client, "moment-play-1.png");
-		}
-		if (elapsed > 21000 && elapsed < 21100) {
-			shot(client, "moment-play-2.png");
-		}
-		if (elapsed > 26000) {
-			System.out.println("[moment-selftest] world=" + (client.world != null) + " player="
-					+ (client.player == null ? "null" : client.player.getBlockPos().toShortString()));
-			ReplayManager.stop(client, false);
-			client.scheduleStop();
-		}
-	}
-
-	private static void shot(MinecraftClient client, String name) {
-		net.minecraft.client.util.ScreenshotRecorder.saveScreenshot(
-				client.runDirectory, name, client.getFramebuffer(), 1,
-				text -> System.out.println("[moment-selftest] " + text.getString()));
 	}
 }

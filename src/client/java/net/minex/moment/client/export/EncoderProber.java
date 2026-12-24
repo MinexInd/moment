@@ -405,7 +405,7 @@ public final class EncoderProber {
 			cmd.add("-filter_complex");
 			cmd.add(String.format(Locale.ROOT,
 					"[1:a]asetpts=PTS-STARTPTS[g];[2:a]volume=%.2f,asetpts=PTS-STARTPTS[m];"
-							+ "[g][m]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+							+ "[g][m]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]",
 					vol));
 			cmd.add("-map");
 			cmd.add("0:v:0");

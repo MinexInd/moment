@@ -275,10 +275,6 @@ public final class ReplayCameraController {
 		}
 	}
 
-	public static void setFreecamPose(double px, double py, double pz, float pyaw, float ppitch) {
-		jumpToPose(px, py, pz, pyaw, ppitch, 0.0f, fovOverride);
-	}
-
 	public static void jumpToPose(double px, double py, double pz, float pyaw, float ppitch, float proll, float pfov) {
 		x = px;
 		y = py;
@@ -416,15 +412,6 @@ public final class ReplayCameraController {
 			return;
 		}
 		flySpeed = Math.max(MIN_FLY_SPEED, Math.min(MAX_FLY_SPEED, flySpeed * Math.pow(1.16, vertical)));
-	}
-
-	public static CameraPath.Pose currentPose(MinecraftClient client) {
-		if (!poseInitialized) {
-			seedFromClientCamera(client);
-		}
-		float effectiveFov = fovOverride > 0.0f ? fovOverride
-				: (client != null && client.options != null ? client.options.getFov().getValue().floatValue() : 70.0f);
-		return new CameraPath.Pose(x, y, z, yaw, pitch, roll, effectiveFov);
 	}
 
 	public static double x() {

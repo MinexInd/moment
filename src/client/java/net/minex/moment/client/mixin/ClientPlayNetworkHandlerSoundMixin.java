@@ -1,5 +1,7 @@
 package net.minex.moment.client.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayNetworkHandler;
 import net.minecraft.entity.EntityStatuses;
@@ -37,29 +39,47 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * 1) Tracks ALL S2C packet handlers that emit client sounds during live capture so
- *    SoundManagerMixin never re-records server-driven sounds as client-local EVT_SOUND duplicates.
- * 2) Short-circuits purely transient audiovisual S2C packets (sounds, particles, world events,
- *    explosions, totem pops, damage flashes, titles/actionbars, chat) while seeking/loading a clip
- *    so pre-roll catchup is fast, silent, and free of spurious overlays or particles.
+ * Tracks S2C handlers that trigger client sounds during live capture so server-driven sounds
+ * are not duplicated as client-local events, and skips transient audiovisual packets while seeking.
  */
 @Mixin(ClientPlayNetworkHandler.class)
 public class ClientPlayNetworkHandlerSoundMixin {
 	@Unique
-	private static void moment$enterS2CSoundIfCapturing() {
+	private static boolean moment$enterS2CSoundIfCapturing() {
 		if (!ReplayManager.isActive() && ClientboundCapture.active() != null) {
 			MinecraftClient client = MinecraftClient.getInstance();
 			if (client != null && client.isOnThread()) {
 				ReplayPlayerController.beginS2CSoundPacket();
+				return true;
+			}
+		}
+		return false;
+	}
+
+	@Unique
+	private static void moment$runWithSoundScope(Runnable action) {
+		boolean entered = moment$enterS2CSoundIfCapturing();
+		try {
+			action.run();
+		} finally {
+			if (entered) {
+				ReplayPlayerController.endS2CSoundPacket();
 			}
 		}
 	}
 
 	@Unique
-	private static void moment$exitS2CSound() {
-		MinecraftClient client = MinecraftClient.getInstance();
-		if (client != null && client.isOnThread() && ReplayPlayerController.isInS2CSoundPacket()) {
-			ReplayPlayerController.endS2CSoundPacket();
+	private static void moment$runWithScreenSwapScope(Runnable action) {
+		boolean suppress = moment$shouldSuppressContainerScreenSwap();
+		if (suppress) {
+			ReplayGuiController.beginSuppressingScreenSwap();
+		}
+		try {
+			action.run();
+		} finally {
+			if (suppress) {
+				ReplayGuiController.endSuppressingScreenSwap();
+			}
 		}
 	}
 
@@ -114,60 +134,36 @@ public class ClientPlayNetworkHandlerSoundMixin {
 				|| reason == GameStateChangeS2CPacket.GAME_WON;
 	}
 
-	@Inject(method = "onPlaySound(Lnet/minecraft/network/packet/s2c/play/PlaySoundS2CPacket;)V", at = @At("HEAD"), cancellable = true)
-	private void moment$enterPlaySound(PlaySoundS2CPacket packet, CallbackInfo ci) {
+	@WrapMethod(method = "onPlaySound(Lnet/minecraft/network/packet/s2c/play/PlaySoundS2CPacket;)V")
+	private void moment$wrapPlaySound(PlaySoundS2CPacket packet, Operation<Void> original) {
 		if (ReplayManager.isSeeking()) {
-			ci.cancel();
 			return;
 		}
-		moment$enterS2CSoundIfCapturing();
+		moment$runWithSoundScope(() -> original.call(packet));
 	}
 
-	@Inject(method = "onPlaySound(Lnet/minecraft/network/packet/s2c/play/PlaySoundS2CPacket;)V", at = @At("RETURN"))
-	private void moment$exitPlaySound(PlaySoundS2CPacket packet, CallbackInfo ci) {
-		moment$exitS2CSound();
-	}
-
-	@Inject(method = "onPlaySoundFromEntity(Lnet/minecraft/network/packet/s2c/play/PlaySoundFromEntityS2CPacket;)V", at = @At("HEAD"), cancellable = true)
-	private void moment$enterPlaySoundFromEntity(PlaySoundFromEntityS2CPacket packet, CallbackInfo ci) {
+	@WrapMethod(method = "onPlaySoundFromEntity(Lnet/minecraft/network/packet/s2c/play/PlaySoundFromEntityS2CPacket;)V")
+	private void moment$wrapPlaySoundFromEntity(PlaySoundFromEntityS2CPacket packet, Operation<Void> original) {
 		if (ReplayManager.isSeeking()) {
-			ci.cancel();
 			return;
 		}
-		moment$enterS2CSoundIfCapturing();
+		moment$runWithSoundScope(() -> original.call(packet));
 	}
 
-	@Inject(method = "onPlaySoundFromEntity(Lnet/minecraft/network/packet/s2c/play/PlaySoundFromEntityS2CPacket;)V", at = @At("RETURN"))
-	private void moment$exitPlaySoundFromEntity(PlaySoundFromEntityS2CPacket packet, CallbackInfo ci) {
-		moment$exitS2CSound();
-	}
-
-	@Inject(method = "onEntityStatus(Lnet/minecraft/network/packet/s2c/play/EntityStatusS2CPacket;)V", at = @At("HEAD"), cancellable = true)
-	private void moment$enterEntityStatus(EntityStatusS2CPacket packet, CallbackInfo ci) {
+	@WrapMethod(method = "onEntityStatus(Lnet/minecraft/network/packet/s2c/play/EntityStatusS2CPacket;)V")
+	private void moment$wrapEntityStatus(EntityStatusS2CPacket packet, Operation<Void> original) {
 		if (ReplayManager.isSeeking() && moment$isTransientEntityStatus(packet.getStatus())) {
-			ci.cancel();
 			return;
 		}
-		moment$enterS2CSoundIfCapturing();
+		moment$runWithSoundScope(() -> original.call(packet));
 	}
 
-	@Inject(method = "onEntityStatus(Lnet/minecraft/network/packet/s2c/play/EntityStatusS2CPacket;)V", at = @At("RETURN"))
-	private void moment$exitEntityStatus(EntityStatusS2CPacket packet, CallbackInfo ci) {
-		moment$exitS2CSound();
-	}
-
-	@Inject(method = "onEntityDamage(Lnet/minecraft/network/packet/s2c/play/EntityDamageS2CPacket;)V", at = @At("HEAD"), cancellable = true)
-	private void moment$enterEntityDamage(EntityDamageS2CPacket packet, CallbackInfo ci) {
+	@WrapMethod(method = "onEntityDamage(Lnet/minecraft/network/packet/s2c/play/EntityDamageS2CPacket;)V")
+	private void moment$wrapEntityDamage(EntityDamageS2CPacket packet, Operation<Void> original) {
 		if (ReplayManager.isSeeking()) {
-			ci.cancel();
 			return;
 		}
-		moment$enterS2CSoundIfCapturing();
-	}
-
-	@Inject(method = "onEntityDamage(Lnet/minecraft/network/packet/s2c/play/EntityDamageS2CPacket;)V", at = @At("RETURN"))
-	private void moment$exitEntityDamage(EntityDamageS2CPacket packet, CallbackInfo ci) {
-		moment$exitS2CSound();
+		moment$runWithSoundScope(() -> original.call(packet));
 	}
 
 	@Inject(method = "onDamageTilt(Lnet/minecraft/network/packet/s2c/play/DamageTiltS2CPacket;)V", at = @At("HEAD"), cancellable = true)
@@ -177,67 +173,38 @@ public class ClientPlayNetworkHandlerSoundMixin {
 		}
 	}
 
-	@Inject(method = "onExplosion(Lnet/minecraft/network/packet/s2c/play/ExplosionS2CPacket;)V", at = @At("HEAD"), cancellable = true)
-	private void moment$enterExplosion(ExplosionS2CPacket packet, CallbackInfo ci) {
+	@WrapMethod(method = "onExplosion(Lnet/minecraft/network/packet/s2c/play/ExplosionS2CPacket;)V")
+	private void moment$wrapExplosion(ExplosionS2CPacket packet, Operation<Void> original) {
 		if (ReplayManager.isSeeking()) {
-			ci.cancel();
 			return;
 		}
-		moment$enterS2CSoundIfCapturing();
+		moment$runWithSoundScope(() -> original.call(packet));
 	}
 
-	@Inject(method = "onExplosion(Lnet/minecraft/network/packet/s2c/play/ExplosionS2CPacket;)V", at = @At("RETURN"))
-	private void moment$exitExplosion(ExplosionS2CPacket packet, CallbackInfo ci) {
-		moment$exitS2CSound();
-	}
-
-	@Inject(method = "onWorldEvent(Lnet/minecraft/network/packet/s2c/play/WorldEventS2CPacket;)V", at = @At("HEAD"), cancellable = true)
-	private void moment$enterWorldEvent(WorldEventS2CPacket packet, CallbackInfo ci) {
+	@WrapMethod(method = "onWorldEvent(Lnet/minecraft/network/packet/s2c/play/WorldEventS2CPacket;)V")
+	private void moment$wrapWorldEvent(WorldEventS2CPacket packet, Operation<Void> original) {
 		if (ReplayManager.isSeeking()) {
-			ci.cancel();
 			return;
 		}
-		moment$enterS2CSoundIfCapturing();
+		moment$runWithSoundScope(() -> original.call(packet));
 	}
 
-	@Inject(method = "onWorldEvent(Lnet/minecraft/network/packet/s2c/play/WorldEventS2CPacket;)V", at = @At("RETURN"))
-	private void moment$exitWorldEvent(WorldEventS2CPacket packet, CallbackInfo ci) {
-		moment$exitS2CSound();
-	}
-
-	// Keep chunk/weather/gamemode updates during seek; skip transient notifications like elder guardian.
-	@Inject(method = "onGameStateChange(Lnet/minecraft/network/packet/s2c/play/GameStateChangeS2CPacket;)V", at = @At("HEAD"), cancellable = true)
-	private void moment$enterGameStateChange(GameStateChangeS2CPacket packet, CallbackInfo ci) {
+	@WrapMethod(method = "onGameStateChange(Lnet/minecraft/network/packet/s2c/play/GameStateChangeS2CPacket;)V")
+	private void moment$wrapGameStateChange(GameStateChangeS2CPacket packet, Operation<Void> original) {
 		if (ReplayManager.isSeeking() && moment$isTransientGameState(packet.getReason())) {
-			ci.cancel();
 			return;
 		}
-		moment$enterS2CSoundIfCapturing();
+		moment$runWithSoundScope(() -> original.call(packet));
 	}
 
-	@Inject(method = "onGameStateChange(Lnet/minecraft/network/packet/s2c/play/GameStateChangeS2CPacket;)V", at = @At("RETURN"))
-	private void moment$exitGameStateChange(GameStateChangeS2CPacket packet, CallbackInfo ci) {
-		moment$exitS2CSound();
+	@WrapMethod(method = "onItemPickupAnimation(Lnet/minecraft/network/packet/s2c/play/ItemPickupAnimationS2CPacket;)V")
+	private void moment$wrapItemPickup(ItemPickupAnimationS2CPacket packet, Operation<Void> original) {
+		moment$runWithSoundScope(() -> original.call(packet));
 	}
 
-	@Inject(method = "onItemPickupAnimation(Lnet/minecraft/network/packet/s2c/play/ItemPickupAnimationS2CPacket;)V", at = @At("HEAD"))
-	private void moment$enterItemPickup(ItemPickupAnimationS2CPacket packet, CallbackInfo ci) {
-		moment$enterS2CSoundIfCapturing();
-	}
-
-	@Inject(method = "onItemPickupAnimation(Lnet/minecraft/network/packet/s2c/play/ItemPickupAnimationS2CPacket;)V", at = @At("RETURN"))
-	private void moment$exitItemPickup(ItemPickupAnimationS2CPacket packet, CallbackInfo ci) {
-		moment$exitS2CSound();
-	}
-
-	@Inject(method = "onEntitySpawn(Lnet/minecraft/network/packet/s2c/play/EntitySpawnS2CPacket;)V", at = @At("HEAD"))
-	private void moment$enterEntitySpawn(EntitySpawnS2CPacket packet, CallbackInfo ci) {
-		moment$enterS2CSoundIfCapturing();
-	}
-
-	@Inject(method = "onEntitySpawn(Lnet/minecraft/network/packet/s2c/play/EntitySpawnS2CPacket;)V", at = @At("RETURN"))
-	private void moment$exitEntitySpawn(EntitySpawnS2CPacket packet, CallbackInfo ci) {
-		moment$exitS2CSound();
+	@WrapMethod(method = "onEntitySpawn(Lnet/minecraft/network/packet/s2c/play/EntitySpawnS2CPacket;)V")
+	private void moment$wrapEntitySpawn(EntitySpawnS2CPacket packet, Operation<Void> original) {
+		moment$runWithSoundScope(() -> original.call(packet));
 	}
 
 	@Inject(method = "onParticle(Lnet/minecraft/network/packet/s2c/play/ParticleS2CPacket;)V", at = @At("HEAD"), cancellable = true)
@@ -263,7 +230,6 @@ public class ClientPlayNetworkHandlerSoundMixin {
 		}
 	}
 
-	// Keep ScreenHandler synced without disrupting Studio or Free Cam overlays.
 	@Unique
 	private static boolean moment$shouldSuppressContainerScreenSwap() {
 		if (!ReplayManager.isActive()) {
@@ -278,32 +244,14 @@ public class ClientPlayNetworkHandlerSoundMixin {
 				|| !ReplayGuiController.shouldShowHudAndGuis(client);
 	}
 
-	@Inject(method = "onOpenScreen(Lnet/minecraft/network/packet/s2c/play/OpenScreenS2CPacket;)V", at = @At("HEAD"))
-	private void moment$enterOpenScreen(OpenScreenS2CPacket packet, CallbackInfo ci) {
-		if (moment$shouldSuppressContainerScreenSwap()) {
-			ReplayGuiController.beginSuppressingScreenSwap();
-		}
+	@WrapMethod(method = "onOpenScreen(Lnet/minecraft/network/packet/s2c/play/OpenScreenS2CPacket;)V")
+	private void moment$wrapOpenScreen(OpenScreenS2CPacket packet, Operation<Void> original) {
+		moment$runWithScreenSwapScope(() -> original.call(packet));
 	}
 
-	@Inject(method = "onOpenScreen(Lnet/minecraft/network/packet/s2c/play/OpenScreenS2CPacket;)V", at = @At("RETURN"))
-	private void moment$exitOpenScreen(OpenScreenS2CPacket packet, CallbackInfo ci) {
-		if (ReplayGuiController.isSuppressingScreenSwap()) {
-			ReplayGuiController.endSuppressingScreenSwap();
-		}
-	}
-
-	@Inject(method = "onOpenMountScreen(Lnet/minecraft/network/packet/s2c/play/OpenMountScreenS2CPacket;)V", at = @At("HEAD"))
-	private void moment$enterOpenMountScreen(OpenMountScreenS2CPacket packet, CallbackInfo ci) {
-		if (moment$shouldSuppressContainerScreenSwap()) {
-			ReplayGuiController.beginSuppressingScreenSwap();
-		}
-	}
-
-	@Inject(method = "onOpenMountScreen(Lnet/minecraft/network/packet/s2c/play/OpenMountScreenS2CPacket;)V", at = @At("RETURN"))
-	private void moment$exitOpenMountScreen(OpenMountScreenS2CPacket packet, CallbackInfo ci) {
-		if (ReplayGuiController.isSuppressingScreenSwap()) {
-			ReplayGuiController.endSuppressingScreenSwap();
-		}
+	@WrapMethod(method = "onOpenMountScreen(Lnet/minecraft/network/packet/s2c/play/OpenMountScreenS2CPacket;)V")
+	private void moment$wrapOpenMountScreen(OpenMountScreenS2CPacket packet, Operation<Void> original) {
+		moment$runWithScreenSwapScope(() -> original.call(packet));
 	}
 
 	@Inject(method = "onCloseScreen(Lnet/minecraft/network/packet/s2c/play/CloseScreenS2CPacket;)V", at = @At("HEAD"), cancellable = true)

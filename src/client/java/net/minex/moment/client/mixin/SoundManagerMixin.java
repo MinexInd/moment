@@ -78,7 +78,7 @@ public class SoundManagerMixin {
 			return;
 		}
 		MinecraftClient client = MinecraftClient.getInstance();
-		if (ReplayExporter.onSoundPlayed(client, sound)) {
+		if (ReplayExporter.onSoundPlayed(client, sound, delay)) {
 			ci.cancel();
 			return;
 		}

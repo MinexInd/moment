@@ -225,7 +225,8 @@ public final class MomentReader implements Closeable {
 				if (data.length > 0 && data.length <= MAX_ADDITIVE_SECTION_BYTES) {
 					mergeBookmarks(MomentFormat.decodeBookmarks(data));
 				}
-			} catch (IOException | RuntimeException ignored) {
+			} catch (IOException | RuntimeException e) {
+				org.slf4j.LoggerFactory.getLogger("moment").debug("ignoring corrupt sidecar {}: {}", sidecar.getFileName(), e.toString());
 			}
 		}
 	}
@@ -247,7 +248,8 @@ public final class MomentReader implements Closeable {
 					mergePlayerData(MomentFormat.decodePlayerData(data));
 					return;
 				}
-			} catch (IOException | RuntimeException ignored) {
+			} catch (IOException | RuntimeException e) {
+				org.slf4j.LoggerFactory.getLogger("moment").debug("ignoring corrupt sidecar {}: {}", sidecar.getFileName(), e.toString());
 			}
 		}
 	}

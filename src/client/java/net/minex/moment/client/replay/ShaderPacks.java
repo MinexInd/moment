@@ -166,14 +166,16 @@ final class ShaderPacks {
 			files.filter(Files::isDirectory)
 					.map(path -> path.getFileName().toString())
 					.forEach(names::add);
-		} catch (Exception ignored) {
+		} catch (Exception e) {
+			warn(e);
 		}
 		try (Stream<Path> files = Files.list(dir)) {
 			files.filter(path -> Files.isRegularFile(path)
 							&& path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".zip"))
 					.map(path -> path.getFileName().toString())
 					.forEach(names::add);
-		} catch (Exception ignored) {
+		} catch (Exception e) {
+			warn(e);
 		}
 		names.sort(String.CASE_INSENSITIVE_ORDER);
 		return names;

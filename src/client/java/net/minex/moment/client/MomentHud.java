@@ -9,18 +9,16 @@ import net.minex.moment.capture.CaptureSession;
 import net.minex.moment.capture.ClientboundCapture;
 import net.minex.moment.client.export.ReplayExporter;
 import net.minex.moment.client.replay.CameraMode;
-import net.minex.moment.client.replay.EnvironmentOverride;
 import net.minex.moment.client.replay.ReplayCameraController;
 import net.minex.moment.client.replay.ReplayEditorScreen;
 import net.minex.moment.client.replay.ReplayManager;
 import net.minex.moment.client.replay.ReplayPlayback;
-import net.minex.moment.client.replay.ReplayProject;
 
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/** Compact HUD pills, live VisualEffects preview (vignette, cinematic bars, tint), and animated toasts. */
+/** Compact HUD pills and animated toasts. */
 public final class MomentHud {
 	private static final int RECORD_COLOR = 0xFFFF5555;
 	private static final int SHADOW_COLOR = 0xFFA78BFA;
@@ -142,7 +140,7 @@ public final class MomentHud {
 			String prefix = paused ? "PAUSED" : "REC";
 			text = prefix + " " + clock(health.elapsedMs());
 			if (health.bookmarkCount() > 0) {
-				text += "  ·  " + health.bookmarkCount();
+				text += "  |  " + health.bookmarkCount();
 			}
 			if (health.queueFillPercent() >= 75 || health.droppedFrames() > 0) {
 				text += "  !";

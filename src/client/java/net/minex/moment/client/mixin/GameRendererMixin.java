@@ -57,7 +57,9 @@ public class GameRendererMixin {
 		if (!ReplayManager.isMenuPaused(client)) {
 			try {
 				playback.pumpDueFrames(smoothMs);
-			} catch (java.io.IOException ignored) {
+			} catch (java.io.IOException e) {
+				org.slf4j.LoggerFactory.getLogger("moment").warn("failed to pump replay frames at {} ms: {}",
+						Math.round(smoothMs), e.toString());
 			}
 		}
 		ReplayPlayerController.applyAt(client, playback, smoothMs);

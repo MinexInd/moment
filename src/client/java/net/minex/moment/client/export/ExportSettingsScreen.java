@@ -207,7 +207,8 @@ public final class ExportSettingsScreen extends ImGuiScreen {
 		Path dir = this.client.runDirectory.toPath().resolve("moment").resolve("renders");
 		try {
 			Files.createDirectories(dir);
-		} catch (Exception ignored) {
+		} catch (Exception e) {
+			org.slf4j.LoggerFactory.getLogger("moment").warn("could not create renders dir {}: {}", dir, e.toString());
 		}
 		Util.getOperatingSystem().open(dir.toFile());
 	}

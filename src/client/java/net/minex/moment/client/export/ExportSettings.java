@@ -12,10 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
 
-/**
- * Immutable-style configuration for an offline video export.
- * Keep public fields/accessors aligned with Contract B.
- */
+/** Configuration for an offline video export. */
 public final class ExportSettings {
 	private static final Logger LOGGER = LoggerFactory.getLogger("moment");
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -37,7 +34,6 @@ public final class ExportSettings {
 	private int bitrateKbps;
 	private long inMs;
 	private long outMs;
-	private boolean useCameraPath;
 	private boolean fastStart;
 	private boolean fragmentedPreview;
 	private Boolean includeHud;
@@ -46,7 +42,7 @@ public final class ExportSettings {
 	private transient ReplayProject project;
 
 	public ExportSettings() {
-		this(0, 0, 60, "youtube_1080p60", "auto", "mp4", RateMode.CRF, 18, 18_000, 0L, -1L, true, true, false, true);
+		this(0, 0, 60, "custom", "auto", "mp4", RateMode.CRF, 18, 18_000, 0L, -1L, true, true, false, true);
 	}
 
 	public ExportSettings(
@@ -142,7 +138,6 @@ public final class ExportSettings {
 		this.bitrateKbps = Math.max(500, Math.min(250_000, bitrateKbps));
 		this.inMs = Math.max(0L, inMs);
 		this.outMs = outMs < 0 ? -1L : outMs;
-		this.useCameraPath = useCameraPath;
 		this.fastStart = fastStart;
 		this.fragmentedPreview = fragmentedPreview;
 		this.includeHud = includeHud;
@@ -185,7 +180,7 @@ public final class ExportSettings {
 		boolean hud = includeHud == null || includeHud;
 		ExportSettings copy = new ExportSettings(
 				width, height, fps, presetId, encoderId, container,
-				rateMode, crf, bitrateKbps, inMs, outMs, useCameraPath, fastStart, fragmentedPreview,
+				rateMode, crf, bitrateKbps, inMs, outMs, false, fastStart, fragmentedPreview,
 				hud, motionBlurSamples(), previewRender()
 		);
 		copy.project = this.project;
@@ -200,7 +195,7 @@ public final class ExportSettings {
 		boolean hud = includeHud == null || includeHud;
 		ExportSettings copy = new ExportSettings(
 				width, height, fps, presetId, encoderId, container,
-				rateMode, crf, bitrateKbps, newInMs, newOutMs, useCameraPath, fastStart, fragmentedPreview,
+				rateMode, crf, bitrateKbps, newInMs, newOutMs, false, fastStart, fragmentedPreview,
 				hud, motionBlurSamples(), previewRender()
 		);
 		copy.project = this.project;
@@ -358,14 +353,6 @@ public final class ExportSettings {
 
 	public void setOutMs(long outMs) {
 		this.outMs = outMs < 0 ? -1L : outMs;
-	}
-
-	public boolean useCameraPath() {
-		return useCameraPath;
-	}
-
-	public void setUseCameraPath(boolean useCameraPath) {
-		this.useCameraPath = useCameraPath;
 	}
 
 	public boolean fastStart() {

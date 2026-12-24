@@ -87,6 +87,7 @@ public final class CaptureSession implements AutoCloseable {
 	private final ReentrantReadWriteLock fileLifecycleLock = new ReentrantReadWriteLock();
 	private final AtomicBoolean closed = new AtomicBoolean();
 	private final AtomicBoolean sizeFinalizing = new AtomicBoolean();
+	private final java.util.concurrent.atomic.AtomicInteger pendingClones = new java.util.concurrent.atomic.AtomicInteger();
 	private final AtomicLong totalPlayFrames = new AtomicLong();
 	private final AtomicLong activeClipPlayFrames = new AtomicLong();
 
@@ -563,7 +564,12 @@ public final class CaptureSession implements AutoCloseable {
 			boolean isShadow,
 			String filePrefix,
 			long savedEpoch) {
-		return writer.flushAndSnapshot().thenApplyAsync(snapshot -> {
+		pendingClones.incrementAndGet();
+		return writer.flushAndSnapshot().handleAsync((snapshot, flushErr) -> {
+			if (flushErr != null) {
+				pendingClones.decrementAndGet();
+				throw flushErr instanceof CompletionException ce ? ce : new CompletionException(flushErr);
+			}
 			fileLifecycleLock.readLock().lock();
 			try {
 				Path sourceFile = Files.exists(partFile) ? partFile : finalFile;
@@ -600,6 +606,7 @@ public final class CaptureSession implements AutoCloseable {
 				throw new CompletionException(e);
 			} finally {
 				fileLifecycleLock.readLock().unlock();
+				pendingClones.decrementAndGet();
 			}
 		}, ioExecutor);
 	}
@@ -649,9 +656,22 @@ public final class CaptureSession implements AutoCloseable {
 		}
 
 		if (!shouldSave) {
+			long deadline = System.currentTimeMillis() + 3_000L;
+			while (pendingClones.get() > 0 && System.currentTimeMillis() < deadline) {
+				try {
+					Thread.sleep(15L);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					break;
+				}
+			}
 			fileLifecycleLock.writeLock().lock();
 			try {
-				writer.abort();
+				if (pendingClones.get() > 0) {
+					writer.close();
+				} else {
+					writer.abort();
+				}
 			} finally {
 				fileLifecycleLock.writeLock().unlock();
 			}

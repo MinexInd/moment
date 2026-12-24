@@ -180,13 +180,18 @@ public final class ReplayExporter {
 		this.process = new ProcessBuilder(command)
 				.redirectOutput(ProcessBuilder.Redirect.DISCARD)
 				.start();
-		this.readback = new PboReadback();
-		this.stderrDrainer = new Thread(this::drainStderr, "moment-export-stderr");
-		this.stderrDrainer.setDaemon(true);
-		this.stderrDrainer.start();
-		this.writer = new Thread(this::writeLoop, "moment-export-writer");
-		this.writer.setDaemon(true);
-		this.writer.start();
+		try {
+			this.readback = new PboReadback();
+			this.stderrDrainer = new Thread(this::drainStderr, "moment-export-stderr");
+			this.stderrDrainer.setDaemon(true);
+			this.stderrDrainer.start();
+			this.writer = new Thread(this::writeLoop, "moment-export-writer");
+			this.writer.setDaemon(true);
+			this.writer.start();
+		} catch (Throwable t) {
+			this.process.destroyForcibly();
+			throw t;
+		}
 		this.armedAt = System.currentTimeMillis();
 		this.renderStartWallMs = this.armedAt;
 	}
@@ -218,7 +223,11 @@ public final class ReplayExporter {
 		EncoderProber.ProbeResult probe = EncoderProber.cachedResult();
 		if (probe == null || !ffmpeg.equals(probe.ffmpegExecutable())) {
 			if ("auto".equalsIgnoreCase(cfg.encoderId())) {
-				probe = EncoderProber.probeAsync(ffmpeg).join();
+				try {
+					probe = EncoderProber.probeAsync(ffmpeg).get(3, java.util.concurrent.TimeUnit.SECONDS);
+				} catch (Exception e) {
+					LOGGER.warn("encoder probe timed out or failed, falling back to libx264: {}", e.toString());
+				}
 			}
 		}
 		String encoder = EncoderProber.resolveEncoder(cfg, probe);
@@ -226,7 +235,7 @@ public final class ReplayExporter {
 		ReplaySummary summary = summarize(replayFile);
 		ReplayProject proj = cfg.project() != null ? cfg.project() : ReplayProject.loadIfExists(summary.replayId());
 		List<ReplayProject.ClipSegment> exportSegments = resolveSegments(
-				proj, cfg, summary.durationMs(), summary.clipStartMs(), summary.clipEndMs());
+				proj, cfg, replayFile, summary.durationMs(), summary.clipStartMs(), summary.clipEndMs());
 		ReplayProject.VisualEffects effects = proj != null ? proj.effects() : null;
 		ReplayProject.AudioTrack audio = validateAudio(proj != null ? proj.audioTrack() : null);
 
@@ -276,6 +285,7 @@ public final class ReplayExporter {
 	private static List<ReplayProject.ClipSegment> resolveSegments(
 			ReplayProject project,
 			ExportSettings cfg,
+			Path primaryFile,
 			long durationMs,
 			long headerClipStartMs,
 			long headerClipEndMs
@@ -287,7 +297,7 @@ public final class ReplayExporter {
 		if (project != null) {
 			List<ReplayProject.ClipSegment> fromProject = project.exportSegments(durationMs);
 			if (fromProject != null && !fromProject.isEmpty()) {
-				return sanitizeSegments(fromProject, durationMs);
+				return sanitizeSegments(fromProject, durationMs, primaryFile);
 			}
 		}
 		long start = Math.max(safeHeaderStart, Math.max(0L, cfg.inMs()));
@@ -302,19 +312,30 @@ public final class ReplayExporter {
 
 	private static List<ReplayProject.ClipSegment> sanitizeSegments(
 			List<ReplayProject.ClipSegment> input,
-			long durationMs
+			long primaryDurationMs,
+			Path primaryFile
 	) {
 		List<ReplayProject.ClipSegment> out = new ArrayList<>();
-		long cursor = 0L;
+		java.util.Map<String, Long> durationCache = new java.util.HashMap<>();
 		for (ReplayProject.ClipSegment seg : input) {
 			if (seg == null) {
 				continue;
 			}
-			long s = Math.max(cursor, Math.max(0L, seg.startMs()));
-			long e = durationMs > 0 ? Math.min(durationMs, seg.endMs()) : seg.endMs();
+			long segDur = primaryDurationMs;
+			String recFile = seg.recordingFile();
+			if (recFile != null && !recFile.isBlank()) {
+				segDur = durationCache.computeIfAbsent(recFile, name -> {
+					Path resolved = ReplayFiles.resolveRecording(name);
+					if (resolved == null || (primaryFile != null && samePath(resolved, primaryFile))) {
+						return primaryDurationMs;
+					}
+					return summarize(resolved).durationMs();
+				});
+			}
+			long s = Math.max(0L, seg.startMs());
+			long e = segDur > 0 ? Math.min(segDur, seg.endMs()) : seg.endMs();
 			if (e > s) {
-				out.add(new ReplayProject.ClipSegment(s, e, clampSpeed(seg.speed())));
-				cursor = e;
+				out.add(new ReplayProject.ClipSegment(s, e, clampSpeed(seg.speed()), recFile, 0, seg.label()));
 			}
 		}
 		return out;
@@ -355,7 +376,7 @@ public final class ReplayExporter {
 		if (Double.isNaN(speed) || Double.isInfinite(speed)) {
 			return 1.0;
 		}
-		return Math.max(0.05, Math.min(8.0, speed));
+		return Math.max(0.25, Math.min(4.0, speed));
 	}
 
 	public static boolean isRunning() {
@@ -447,21 +468,26 @@ public final class ReplayExporter {
 	 * to mute live OpenAL playback while rendering.
 	 */
 	public static boolean onSoundPlayed(MinecraftClient client, SoundInstance sound) {
+		return onSoundPlayed(client, sound, 0);
+	}
+
+	public static boolean onSoundPlayed(MinecraftClient client, SoundInstance sound, int delayTicks) {
 		ReplayExporter exporter = active;
 		if (exporter == null) {
 			return false;
 		}
-		exporter.handleSoundPlayed(client, sound);
+		exporter.handleSoundPlayed(client, sound, delayTicks);
 		return true;
 	}
 
-	private void handleSoundPlayed(MinecraftClient client, SoundInstance sound) {
+	private void handleSoundPlayed(MinecraftClient client, SoundInstance sound, int delayTicks) {
 		if (audioMixer == null || !steppingFrame || armed || warmingUp || seekingCutGap
 				|| finishing || cancelled || sound == null) {
 			return;
 		}
-		double outTimeMs = (framesRendered * 1000.0) / (settings.fps() * (double) blurSamples);
-		audioMixer.onSoundPlayed(client, sound, outTimeMs, (float) activeSegmentSpeed(), gameAudioVolume);
+		double baseOutMs = (framesRendered * 1000.0) / (settings.fps() * (double) blurSamples);
+		double delayOutMs = delayTicks > 0 ? (delayTicks * 50.0) / Math.max(0.25, activeSegmentSpeed()) : 0.0;
+		audioMixer.onSoundPlayed(client, sound, baseOutMs + delayOutMs, (float) activeSegmentSpeed(), gameAudioVolume);
 	}
 
 	/** Called at the start of {@code MinecraftClient.render(Z)V} before RenderTickCounter advances. */
@@ -566,7 +592,7 @@ public final class ReplayExporter {
 			if (segments.isEmpty() && playbackDur > 0) {
 				ReplayProject activeProj = project != null ? project : ReplayManager.activeProject();
 				segments = new ArrayList<>(resolveSegments(
-						activeProj, settings, playbackDur, headerClipStartMs, headerClipEndMs));
+						activeProj, settings, primaryReplayFile, playbackDur, headerClipStartMs, headerClipEndMs));
 				estimatedTotalFrames = estimateTotalFrames(segments, settings.fps()) * blurSamples;
 				segmentIndex = 0;
 			}
@@ -1074,8 +1100,7 @@ public final class ReplayExporter {
 	}
 
 	private static boolean shouldShowCompletionScreen() {
-		return System.getProperty("fabric.client.gametest") == null
-				&& System.getenv("MOMENT_SELFTEST") == null;
+		return System.getProperty("fabric.client.gametest") == null;
 	}
 
 	private ExportProgress snapshotProgress() {
@@ -1103,7 +1128,7 @@ public final class ReplayExporter {
 		lastTitleUpdate = now;
 		ExportProgress p = snapshotProgress();
 		client.getWindow().setTitle(String.format(Locale.ROOT,
-				"Moment · rendering %.0f%% (%d/%d)", p.percent(), p.framesRendered(), p.estimatedTotalFrames()));
+				"Moment - rendering %.0f%% (%d/%d)", p.percent(), p.framesRendered(), p.estimatedTotalFrames()));
 	}
 
 	private static void deleteQuietly(Path file) {

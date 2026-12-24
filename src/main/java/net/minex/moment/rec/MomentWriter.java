@@ -310,12 +310,14 @@ public final class MomentWriter implements Closeable {
 			LockSupport.unpark(thread);
 			try {
 				joinWriter();
-			} catch (IOException ignored) {
+			} catch (IOException e) {
+				org.slf4j.LoggerFactory.getLogger("moment").debug("writer join during abort failed: {}", e.toString());
 			}
 		}
 		try {
 			channel.close();
-		} catch (IOException ignored) {
+		} catch (IOException e) {
+			org.slf4j.LoggerFactory.getLogger("moment").debug("channel close during abort failed: {}", e.toString());
 		}
 		deleteQuietly(bookmarkSidecar);
 		deleteQuietly(plrSidecar);
@@ -463,7 +465,8 @@ public final class MomentWriter implements Closeable {
 				return;
 			}
 			writeSidecarAtomically(bookmarkSidecar, MomentFormat.encodeBookmarks(snap));
-		} catch (IOException ignored) {
+		} catch (IOException e) {
+			org.slf4j.LoggerFactory.getLogger("moment").debug("bookmark sidecar flush failed: {}", e.toString());
 		}
 	}
 
@@ -484,7 +487,8 @@ public final class MomentWriter implements Closeable {
 			byte[] encoded = MomentFormat.encodePlayerData(
 					playerSamples, clientEvents, payloadAlg, MomentFormat.ZSTD_LIVE_SIDECAR_LEVEL);
 			writeSidecarAtomically(plrSidecar, encoded);
-		} catch (IOException ignored) {
+		} catch (IOException e) {
+			org.slf4j.LoggerFactory.getLogger("moment").debug("player sidecar flush failed: {}", e.toString());
 		}
 	}
 
@@ -1713,7 +1717,8 @@ public final class MomentWriter implements Closeable {
 		}
 		try {
 			Files.deleteIfExists(path);
-		} catch (IOException ignored) {
+		} catch (IOException e) {
+			org.slf4j.LoggerFactory.getLogger("moment").debug("could not delete {}: {}", path.getFileName(), e.toString());
 		}
 	}
 }
