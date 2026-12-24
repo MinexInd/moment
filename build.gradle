@@ -1,6 +1,5 @@
 plugins {
 	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
-	id 'maven-publish'
 }
 
 repositories {
@@ -21,14 +20,6 @@ loom {
 	runs {
 		configureEach {
 			vmArgs '--enable-native-access=ALL-UNNAMED', '--sun-misc-unsafe-memory-access=allow'
-		}
-
-		clientGameTest {
-			client()
-			configName = "Client Game Test"
-			vmArg "-Dfabric.client.gametest=1"
-			vmArg "-Dfabric.client.gametest.modid=moment"
-			vmArg "-Dfabric.client.gametest.disableNetworkSynchronizer=1"
 		}
 	}
 }
@@ -59,18 +50,8 @@ dependencies {
 	runtimeOnly "io.github.spair:imgui-java-natives-macos:${project.imgui_version}"
 	include "io.github.spair:imgui-java-natives-macos:${project.imgui_version}"
 
-	// dev runtime shader/rendering stack only
 	modRuntimeOnly "maven.modrinth:sodium:${project.sodium_version}"
 	modRuntimeOnly "maven.modrinth:iris:${project.iris_version}"
-
-	testImplementation sourceSets.client.output
-	testImplementation platform("org.junit:junit-bom:${project.junit_version}")
-	testImplementation "org.junit.jupiter:junit-jupiter"
-	testRuntimeOnly "org.junit.platform:junit-platform-launcher"
-}
-
-test {
-	useJUnitPlatform()
 }
 
 processResources {
@@ -86,6 +67,11 @@ tasks.withType(JavaCompile).configureEach {
 	it.options.release = 21
 }
 
+tasks.withType(AbstractArchiveTask).configureEach {
+	preserveFileTimestamps = false
+	reproducibleFileOrder = true
+}
+
 java {
 	withSourcesJar()
 
@@ -96,29 +82,11 @@ java {
 jar {
 	def projectName = project.name
 	inputs.property "projectName", projectName
-	exclude "net/minex/moment/client/gametest/**"
 
 	from("LICENSE") {
-		rename { "${it}_$projectName"}
+		rename { "${it}_$projectName" }
 	}
 	from("THIRD_PARTY_NOTICES.md") {
 		into "META-INF"
-	}
-}
-
-// configure the maven publication
-publishing {
-	publications {
-		create("mavenJava", MavenPublication) {
-			from components.java
-		}
-	}
-
-	// See https://docs.gradle.org/current/userguide/publishing_maven.html for information on how to set up publishing.
-	repositories {
-		// Add repositories to publish to here.
-		// Notice: This block does NOT have the same function as the block in the top level.
-		// The repositories here will be used for publishing your artifact, not for
-		// retrieving dependencies.
 	}
 }

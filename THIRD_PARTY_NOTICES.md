@@ -1,7 +1,6 @@
 # Third-Party Notices
 
-Moment bundles the following open-source libraries and fonts. Full license texts
-are included under `META-INF/licenses/` in the distributed JAR.
+Moment bundles the following open-source libraries and fonts.
 
 ## Dear ImGui
 - Source: https://github.com/ocornut/imgui
