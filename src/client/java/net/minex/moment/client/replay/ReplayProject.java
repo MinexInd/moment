@@ -42,9 +42,9 @@ public final class ReplayProject {
 		public ClipSegment {
 			startMs = Math.max(0L, startMs);
 			endMs = Math.max(startMs, endMs);
-			speed = Math.max(0.05, Math.min(8.0, speed));
+			speed = Math.max(0.25, Math.min(4.0, speed));
 			recordingFile = recordingFile == null ? "" : recordingFile.trim();
-			track = Math.max(0, Math.min(1, track));
+			track = 0;
 			label = label == null ? "" : label.trim();
 		}
 
@@ -103,8 +103,6 @@ public final class ReplayProject {
 	public String displayName = "";
 	public long trimInMs = 0L;
 	public long trimOutMs = -1L;
-	public List<CameraKeyframe> cameraKeyframes = new ArrayList<>();
-	public List<SpeedSegment> speedSegments = new ArrayList<>();
 	public List<ClipSegment> clipSegments = new ArrayList<>();
 	public VisualEffects effects = VisualEffects.DEFAULT;
 	public AudioTrack audioTrack;
@@ -161,6 +159,9 @@ public final class ReplayProject {
 			start = Math.max(0L, header.clipStartMs());
 			if (header.clipEndMs() > 0) {
 				end = durationMs > 0 ? Math.min(durationMs, header.clipEndMs()) : header.clipEndMs();
+			}
+			if (end > 0 && start > end) {
+				start = 0L;
 			}
 		}
 		proj.trimInMs = start;
@@ -265,6 +266,21 @@ public final class ReplayProject {
 		}
 	}
 
+	public static ReplayProject loadOrCreate(String replayId, long clipOriginMs, long clipEndMs) {
+		ReplayProject existing = loadIfExists(replayId);
+		if (existing != null) {
+			return existing;
+		}
+		ReplayProject created = new ReplayProject();
+		created.replayId = replayId == null ? "" : replayId;
+		created.trimInMs = Math.max(0L, clipOriginMs);
+		if (clipEndMs > 0L) {
+			created.trimOutMs = Math.max(created.trimInMs, clipEndMs);
+		}
+		created.normalize(replayId);
+		return created;
+	}
+
 	public static ReplayProject loadOrCreate(String replayId, MomentFormat.HeaderInfo header, long durationMs) {
 		ReplayProject existing = loadIfExists(replayId);
 		if (existing != null) {
@@ -278,6 +294,9 @@ public final class ReplayProject {
 				created.trimOutMs = durationMs > 0 ? Math.min(durationMs, header.clipEndMs()) : header.clipEndMs();
 			} else if (durationMs > 0) {
 				created.trimOutMs = durationMs;
+			}
+			if (created.trimOutMs > 0L && created.trimInMs > created.trimOutMs) {
+				created.trimInMs = 0L;
 			}
 		}
 		created.normalize(replayId);
@@ -326,16 +345,6 @@ public final class ReplayProject {
 		if (trimInMs < 0L) {
 			trimInMs = 0L;
 		}
-		if (cameraKeyframes == null) {
-			cameraKeyframes = new ArrayList<>();
-		} else {
-			cameraKeyframes.sort(Comparator.comparingLong(k -> k.tMs));
-		}
-		if (speedSegments == null) {
-			speedSegments = new ArrayList<>();
-		} else {
-			speedSegments.sort(Comparator.comparingLong(s -> s.startMs));
-		}
 		if (clipSegments == null) {
 			clipSegments = new ArrayList<>();
 		} else {
@@ -353,6 +362,11 @@ public final class ReplayProject {
 			effects = VisualEffects.DEFAULT;
 		} else {
 			effects = new VisualEffects(effects.cameraShake());
+		}
+		if (trimOutMs > 0L && trimInMs > trimOutMs) {
+			trimInMs = !clipSegments.isEmpty() && !hasMultipleRecordings()
+					? Math.min(clipSegments.getFirst().startMs(), trimOutMs)
+					: 0L;
 		}
 		if (audioTrack != null && (audioTrack.filePath() == null || audioTrack.filePath().isBlank())) {
 			audioTrack = null;
@@ -753,8 +767,6 @@ public final class ReplayProject {
 			this.primaryRecording = copy.primaryRecording;
 			this.trimInMs = copy.trimInMs;
 			this.trimOutMs = copy.trimOutMs;
-			this.cameraKeyframes = copy.cameraKeyframes == null ? new ArrayList<>() : new ArrayList<>(copy.cameraKeyframes);
-			this.speedSegments = copy.speedSegments == null ? new ArrayList<>() : new ArrayList<>(copy.speedSegments);
 			this.clipSegments = copy.clipSegments == null ? new ArrayList<>() : new ArrayList<>(copy.clipSegments);
 			this.effects = copy.effects;
 			this.audioTrack = copy.audioTrack;
@@ -781,19 +793,7 @@ public final class ReplayProject {
 				}
 			}
 		}
-		if (speedSegments == null || speedSegments.isEmpty()) {
-			return 1.0;
-		}
-		for (SpeedSegment segment : speedSegments) {
-			if (tMs >= segment.startMs && (segment.endMs < 0 || tMs <= segment.endMs)) {
-				return Math.max(0.05, Math.min(8.0, segment.speed));
-			}
-		}
 		return 1.0;
-	}
-
-	public boolean hasCameraPath() {
-		return cameraKeyframes != null && !cameraKeyframes.isEmpty();
 	}
 
 	public String displayName() {
@@ -804,106 +804,11 @@ public final class ReplayProject {
 		this.displayName = name == null ? "" : name.trim();
 	}
 
-	public List<CameraKeyframe> cameraKeyframes() {
-		return cameraKeyframes == null ? List.of() : cameraKeyframes;
-	}
-
-	public int putCameraKeyframe(long tMs, double x, double y, double z, float yaw, float pitch, float roll, float fov,
-			String easing) {
-		if (cameraKeyframes == null) {
-			cameraKeyframes = new ArrayList<>();
-		}
-		long clampedT = Math.max(0L, tMs);
-		cameraKeyframes.removeIf(k -> Math.abs(k.tMs - clampedT) < 150L);
-		CameraKeyframe keyframe = new CameraKeyframe(clampedT, x, y, z, yaw, pitch, roll, fov,
-				easing == null || easing.isBlank() ? "spline" : easing);
-		cameraKeyframes.add(keyframe);
-		cameraKeyframes.sort(Comparator.comparingLong(k -> k.tMs));
-		return cameraKeyframes.indexOf(keyframe);
-	}
-
-	public boolean removeCameraKeyframeAt(int index) {
-		if (cameraKeyframes == null || index < 0 || index >= cameraKeyframes.size()) {
-			return false;
-		}
-		cameraKeyframes.remove(index);
-		return true;
-	}
-
-	public int moveCameraKeyframe(int index, long newTMs, long durationMs) {
-		if (cameraKeyframes == null || index < 0 || index >= cameraKeyframes.size()) {
-			return -1;
-		}
-		CameraKeyframe kf = cameraKeyframes.get(index);
-		kf.tMs = Math.max(0L, durationMs > 0 ? Math.min(durationMs, newTMs) : newTMs);
-		cameraKeyframes.sort(Comparator.comparingLong(k -> k.tMs));
-		return cameraKeyframes.indexOf(kf);
-	}
-
-	public int nearestCameraKeyframeIndex(long tMs, long toleranceMs) {
-		if (cameraKeyframes == null || cameraKeyframes.isEmpty()) {
-			return -1;
-		}
-		int best = -1;
-		long bestDist = Long.MAX_VALUE;
-		for (int i = 0; i < cameraKeyframes.size(); i++) {
-			long dist = Math.abs(cameraKeyframes.get(i).tMs - tMs);
-			if (dist <= toleranceMs && dist < bestDist) {
-				bestDist = dist;
-				best = i;
-			}
-		}
-		return best;
-	}
-
 	private static String stripExtension(String name) {
 		if (name == null) {
 			return "";
 		}
 		int dot = name.lastIndexOf('.');
 		return dot > 0 ? name.substring(0, dot) : name;
-	}
-
-	public static final class CameraKeyframe {
-		public long tMs;
-		public double x;
-		public double y;
-		public double z;
-		public float yaw;
-		public float pitch;
-		public float roll;
-		public float fov = 70.0f;
-		public String easing = "spline";
-
-		public CameraKeyframe() {
-		}
-
-		public CameraKeyframe(long tMs, double x, double y, double z, float yaw, float pitch, float roll, float fov,
-				String easing) {
-			this.tMs = tMs;
-			this.x = x;
-			this.y = y;
-			this.z = z;
-			this.yaw = yaw;
-			this.pitch = pitch;
-			this.roll = roll;
-			this.fov = fov;
-			this.easing = easing;
-		}
-	}
-
-	public static final class SpeedSegment {
-		public long startMs;
-		public long endMs = -1L;
-		public double speed = 1.0;
-
-		public SpeedSegment() {
-		}
-
-		public SpeedSegment(long startMs, long endMs, double speed) {
-			this.startMs = startMs;
-			this.endMs = endMs;
-			this.speed = speed;
-		}
 	}
 }

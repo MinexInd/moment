@@ -28,7 +28,6 @@ final class EditorTimelinePanel {
 	private record ClipLayout(
 			int index,
 			ReplayProject.ClipSegment segment,
-			int track,
 			float x1,
 			float x2,
 			float y,
@@ -61,7 +60,7 @@ final class EditorTimelinePanel {
 			if (!ImGui.begin("##editor_timeline", flags)) {
 				return;
 			}
-			float splitDy = ImGuiTheme.horizontalSplitter("##tl_split", 0.0f, dockTop, displayW, dockTop);
+			float splitDy = ImGuiTheme.horizontalSplitter("##tl_resize_split", 0.0f, dockTop, displayW, dockTop);
 			if (splitDy != 0.0f) {
 				editor.setTimelineHeight(height - splitDy, displayH);
 			}
@@ -164,11 +163,10 @@ final class EditorTimelinePanel {
 		float cardY = dockTop + TRANSPORT_H + 5.0f;
 		float cardW = Math.max(160.0f, displayW - PAD_X * 2.0f);
 		float cardH = Math.max(96.0f, dockHeight - TRANSPORT_H - 11.0f);
-		float tracksAvail = Math.max(68.0f, cardH - RULER_H - 4.0f - LANE_GAP * 3.0f);
-		float v1H = Math.max(22.0f, (float) Math.floor(tracksAvail * 0.30f));
-		float v2H = Math.max(16.0f, (float) Math.floor(tracksAvail * 0.22f));
-		float envH = Math.max(16.0f, (float) Math.floor(tracksAvail * 0.22f));
-		float audH = Math.max(18.0f, tracksAvail - v1H - v2H - envH);
+		float tracksAvail = Math.max(58.0f, cardH - RULER_H - 4.0f - LANE_GAP * 2.0f);
+		float v1H = Math.max(26.0f, (float) Math.floor(tracksAvail * 0.42f));
+		float envH = Math.max(16.0f, (float) Math.floor(tracksAvail * 0.25f));
+		float audH = Math.max(20.0f, tracksAvail - v1H - envH);
 
 		float headerX = cardX + 2.0f;
 		float tlLeft = cardX + HEADER_W;
@@ -176,8 +174,7 @@ final class EditorTimelinePanel {
 		float tlW = Math.max(1.0f, tlRight - tlLeft);
 		float rulerY = cardY + 1.0f;
 		float v1Y = rulerY + RULER_H + 2.0f;
-		float v2Y = v1Y + v1H + LANE_GAP;
-		float envY = v2Y + v2H + LANE_GAP;
+		float envY = v1Y + v1H + LANE_GAP;
 		float audY = envY + envH + LANE_GAP;
 		float tlBottom = audY + audH;
 
@@ -201,15 +198,13 @@ final class EditorTimelinePanel {
 				? String.format(Locale.ROOT, "%.1fx", editor.timelineZoom())
 				: "Track";
 		dl.addText(headerX + 7.0f, rulerY + (RULER_H - ImGui.getTextLineHeight()) * 0.5f, ImGuiTheme.TEXT_MUTED, zoomTxt);
-		dl.addText(headerX + 7.0f, v1Y + (v1H - ImGui.getTextLineHeight()) * 0.5f, ImGuiTheme.TEXT_DIM, "V1");
-		dl.addText(headerX + 7.0f, v2Y + (v2H - ImGui.getTextLineHeight()) * 0.5f, ImGuiTheme.TEXT_MUTED, "V2");
+		dl.addText(headerX + 7.0f, v1Y + (v1H - ImGui.getTextLineHeight()) * 0.5f, ImGuiTheme.TEXT_DIM, "Video");
 		dl.addText(headerX + 7.0f, envY + (envH - ImGui.getTextLineHeight()) * 0.5f, ImGuiTheme.TEXT_MUTED, "Env");
 		dl.addText(headerX + 7.0f, audY + (audH - ImGui.getTextLineHeight()) * 0.5f, ImGuiTheme.TEXT_MUTED, "Audio");
 		ImGui.popFont();
 
 		dl.addLine(tlLeft, rulerY + RULER_H, tlRight, rulerY + RULER_H, ImGuiTheme.BORDER, 1.0f);
 		dl.addRectFilled(tlLeft, v1Y, tlRight, v1Y + v1H, ImGuiTheme.abgr(0xFF14161D));
-		dl.addRectFilled(tlLeft, v2Y, tlRight, v2Y + v2H, ImGuiTheme.abgr(0xFF14161D));
 		dl.addRectFilled(tlLeft, envY, tlRight, envY + envH, ImGuiTheme.abgr(0xFF14161D));
 		dl.addRectFilled(tlLeft, audY, tlRight, audY + audH, ImGuiTheme.abgr(0xFF14161D));
 
@@ -247,13 +242,12 @@ final class EditorTimelinePanel {
 			}
 		}
 
-		List<ClipLayout> layouts = computeClipLayouts(playback, project, spanStart, spanMs, tlLeft, tlW, tlRight, v1Y, v2Y, v1H, v2H);
+		List<ClipLayout> layouts = computeClipLayouts(playback, project, spanStart, spanMs, tlLeft, tlW, tlRight, v1Y, v1H);
 		for (ClipLayout cl : layouts) {
 			boolean sel = cl.index() == editor.selectedSegment();
-			int fill = cl.track() == 1 ? ImGuiTheme.TRACK_V2 : ImGuiTheme.TRACK_V1;
 			float y1 = cl.y() + 1.5f;
 			float y2 = cl.y() + cl.h() - 1.5f;
-			dl.addRectFilled(cl.x1(), y1, cl.x2(), y2, fill, 3.0f);
+			dl.addRectFilled(cl.x1(), y1, cl.x2(), y2, ImGuiTheme.TRACK_V1, 3.0f);
 			if (sel) {
 				dl.addRect(cl.x1(), y1, cl.x2(), y2, ImGuiTheme.withAlpha(ImGuiTheme.ACCENT_GLOW, 0.70f), 3.0f, 0, 1.0f);
 			}
@@ -304,9 +298,12 @@ final class EditorTimelinePanel {
 		if (music != null) {
 			String mName = ReplayEditorScreen.safeFileName(music.filePath());
 			String mText = "Music: " + mName + " (" + Math.round(music.volume() * 100.0f) + "%, +" + (music.offsetMs() / 1000L) + "s)";
-			dl.addRectFilled(tlLeft + 1.0f, audY + 1.5f, tlRight - 1.0f, audY + audH - 1.5f, ImGuiTheme.TRACK_AUDIO, 3.0f);
+			float musicStartX = Math.min(tlRight - 16.0f, Math.max(tlLeft + 1.0f, timeToX(music.offsetMs(), spanStart, spanMs, tlLeft, tlW)));
+			dl.addRectFilled(musicStartX, audY + 1.5f, tlRight - 1.0f, audY + audH - 1.5f, ImGuiTheme.TRACK_AUDIO, 3.0f);
 			ImGui.pushFont(ImGuiBackend.fontSmallMedium());
-			dl.addText(tlLeft + 7.0f, audY + (audH - ImGui.getTextLineHeight()) * 0.5f, ImGuiTheme.TEXT, mText);
+			dl.pushClipRect(musicStartX + 4.0f, audY, tlRight - 4.0f, audY + audH, true);
+			dl.addText(musicStartX + 7.0f, audY + (audH - ImGui.getTextLineHeight()) * 0.5f, ImGuiTheme.TEXT, mText);
+			dl.popClipRect();
 			ImGui.popFont();
 		} else if (gameVol > 0.01f) {
 			dl.addRectFilled(tlLeft + 1.0f, audY + 1.5f, tlRight - 1.0f, audY + audH - 1.5f, ImGuiTheme.TRACK_AUDIO, 3.0f);
@@ -350,11 +347,11 @@ final class EditorTimelinePanel {
 
 		if (ImGui.isItemActivated()) {
 			handleMouseDown(editor, client, playback, project, layouts, mx, my,
-					spanStart, spanMs, timelineDur, tlLeft, tlW, v1Y, v2Y, envY, audY, v2H, envH, audH,
+					spanStart, spanMs, timelineDur, tlLeft, tlW, v1Y, envY, audY, v1H, envH, audH,
 					ImGui.isMouseDoubleClicked(0));
 		}
 		if (active && editor.isTimelineDragging()) {
-			handleMouseDrag(editor, client, playback, project, mx, my, spanStart, spanMs, timelineDur, tlLeft, tlW, v1Y, v2Y, v1H, v2H);
+			handleMouseDrag(editor, client, playback, project, mx, my, spanStart, spanMs, timelineDur, tlLeft, tlW, v1Y, v1H);
 		}
 		if (ImGui.isItemDeactivated()) {
 			editor.finishTimelineDrag(client, playback, project);
@@ -375,17 +372,16 @@ final class EditorTimelinePanel {
 			float tlLeft,
 			float tlW,
 			float v1Y,
-			float v2Y,
 			float envY,
 			float audY,
-			float v2H,
+			float v1H,
 			float envH,
 			float audH,
 			boolean doubled) {
 		long origin = playback.clipOriginMs();
 		long clipEnd = playback.clipEndMs();
 
-		if (my >= v1Y && my <= v2Y + v2H && project != null) {
+		if (my >= v1Y && my <= v1Y + v1H && project != null) {
 			for (ClipLayout cl : layouts) {
 				if (my >= cl.y() && my <= cl.y() + cl.h() && mx >= cl.x1() - 4.0f && mx <= cl.x2() + 4.0f) {
 					editor.setSelectedSegment(cl.index());
@@ -438,8 +434,9 @@ final class EditorTimelinePanel {
 					if (kfRel < spanStart || kfRel > spanStart + spanMs) continue;
 					float ex = timeToX(kfRel, spanStart, spanMs, tlLeft, tlW);
 					if (Math.abs(mx - ex) <= 8.0f) {
-						editor.beginEnvKfDrag(i);
-						long target = envKfs.get(i).atMs;
+						RenderProfile.Keyframe kf = envKfs.get(i);
+						editor.beginEnvKfDrag(i, kf);
+						long target = kf.atMs;
 						ImGuiBackend.runAfterFrame(() -> ReplayManager.seek(client, target));
 						return;
 					}
@@ -457,11 +454,13 @@ final class EditorTimelinePanel {
 		}
 
 		if (my >= audY && my <= audY + audH && project != null && project.audioTrack() != null) {
+			editor.setSelectedEnvKf(-1);
 			long mouseTime = xToClipRelTime(mx, spanStart, spanMs, timelineDur, tlLeft, tlW);
 			editor.beginAudioDrag(project.audioTrack().offsetMs(), mouseTime);
 			return;
 		}
 
+		editor.setSelectedEnvKf(-1);
 		long rel = xToClipRelTime(mx, spanStart, spanMs, timelineDur, tlLeft, tlW);
 		editor.beginPlayheadScrub(client, playback, project, rel);
 	}
@@ -479,9 +478,7 @@ final class EditorTimelinePanel {
 			float tlLeft,
 			float tlW,
 			float v1Y,
-			float v2Y,
-			float v1H,
-			float v2H) {
+			float v1H) {
 		long origin = playback.clipOriginMs();
 		long clipEnd = playback.clipEndMs();
 		long nowRel = xToClipRelTime(mx, spanStart, spanMs, timelineDur, tlLeft, tlW);
@@ -504,13 +501,11 @@ final class EditorTimelinePanel {
 			}
 			case CLIP_MOVE -> {
 				if (project == null || editor.draggedClipIndex() < 0) return;
-				int targetTrack = my >= v2Y ? 1 : 0;
 				int idx = editor.draggedClipIndex();
-				project.setSegmentTrack(idx, targetTrack, clipEnd);
 				List<ReplayProject.ClipSegment> segs = project.exportSegments(clipEnd);
 				if (segs.size() > 1) {
 					float tlRight = tlLeft + tlW;
-					List<ClipLayout> layouts = computeClipLayouts(playback, project, spanStart, spanMs, tlLeft, tlW, tlRight, v1Y, v2Y, v1H, v2H);
+					List<ClipLayout> layouts = computeClipLayouts(playback, project, spanStart, spanMs, tlLeft, tlW, tlRight, v1Y, v1H);
 					for (ClipLayout cl : layouts) {
 						if (cl.index() != idx && mx >= cl.x1() && mx <= cl.x2()) {
 							if (project.moveSegment(idx, cl.index(), clipEnd)) {
@@ -527,14 +522,12 @@ final class EditorTimelinePanel {
 			}
 			case ENV_KEYFRAME -> {
 				RenderProfile profile = ReplayManager.activeProfile();
-				int kfIdx = editor.selectedEnvKf();
-				if (profile != null && profile.keyframes != null && kfIdx >= 0) {
-					List<RenderProfile.Keyframe> sorted = profile.sortedKeyframes();
-					if (kfIdx < sorted.size()) {
-						long absT = playback.playbackMsFromClip(nowRel);
-						sorted.get(kfIdx).atMs = Math.max(origin, Math.min(clipEnd, absT));
-						profile.keyframes.sort(Comparator.comparingLong(k -> k.atMs));
-					}
+				RenderProfile.Keyframe dragged = editor.draggedEnvKf();
+				if (profile != null && profile.keyframes != null && dragged != null) {
+					long absT = playback.playbackMsFromClip(nowRel);
+					dragged.atMs = Math.max(origin, Math.min(clipEnd, absT));
+					profile.keyframes.sort(Comparator.comparingLong(k -> k.atMs));
+					editor.setSelectedEnvKf(profile.keyframes.indexOf(dragged));
 				}
 			}
 			case AUDIO_OFFSET -> {
@@ -558,9 +551,7 @@ final class EditorTimelinePanel {
 			float tlW,
 			float tlRight,
 			float v1Y,
-			float v2Y,
-			float v1H,
-			float v2H) {
+			float v1H) {
 		long origin = playback.clipOriginMs();
 		long clipEnd = playback.clipEndMs();
 		List<ReplayProject.ClipSegment> segments = project == null
@@ -584,8 +575,7 @@ final class EditorTimelinePanel {
 			if (tEnd < spanStart || tStart > spanStart + spanMs) continue;
 			float sx = timeToX(Math.max(spanStart, tStart), spanStart, spanMs, tlLeft, tlW);
 			float ex = Math.min(tlRight, Math.max(sx + 8.0f, timeToX(Math.min(spanStart + spanMs, tEnd), spanStart, spanMs, tlLeft, tlW)));
-			int tr = seg.track() == 1 ? 1 : 0;
-			out.add(new ClipLayout(i, seg, tr, Math.max(tlLeft, sx), ex, tr == 1 ? v2Y : v1Y, tr == 1 ? v2H : v1H));
+			out.add(new ClipLayout(i, seg, Math.max(tlLeft, sx), ex, v1Y, v1H));
 		}
 		return out;
 	}

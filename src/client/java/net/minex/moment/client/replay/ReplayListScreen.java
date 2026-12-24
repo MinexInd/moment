@@ -4,6 +4,7 @@ import imgui.ImDrawList;
 import imgui.ImGui;
 import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiCond;
+import imgui.flag.ImGuiStyleVar;
 import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImString;
 import net.minecraft.client.MinecraftClient;
@@ -33,12 +34,16 @@ import java.util.concurrent.CompletionException;
 public final class ReplayListScreen extends ImGuiScreen {
 	private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.ROOT)
 			.withZone(ZoneId.systemDefault());
+	private static final String MOD_VERSION_LABEL = "Moment v" + net.fabricmc.loader.api.FabricLoader.getInstance()
+			.getModContainer("moment")
+			.map(c -> c.getMetadata().getVersion().getFriendlyString())
+			.orElse("1.0.0");
 
 	private enum LibrarySection { RECORDINGS, PROJECTS }
 
 	private enum FilterTab { ALL, SESSIONS, SHADOW }
 
-	private record LibraryItem(ReplayEntry recording, ReplayProject project) {
+	record LibraryItem(ReplayEntry recording, ReplayProject project) {
 		boolean isProject() {
 			return project != null;
 		}
@@ -48,21 +53,23 @@ public final class ReplayListScreen extends ImGuiScreen {
 	private final ImString searchBuf = new ImString(128);
 	private final ImString modalInputBuf = new ImString(80);
 
-	private List<ReplayEntry> allRecordings;
-	private List<ReplayProject> allProjects;
-	private LibrarySection section = LibrarySection.RECORDINGS;
-	private FilterTab filterTab = FilterTab.ALL;
-	private int selectedIndex = -1;
-	private boolean loading;
-	private boolean loadedOnce;
-	private String error;
+	List<ReplayEntry> allRecordings;
+	List<ReplayProject> allProjects;
+	LibrarySection section = LibrarySection.RECORDINGS;
+	FilterTab filterTab = FilterTab.ALL;
+	int selectedIndex = -1;
+	boolean loading;
+	boolean loadedOnce;
+	String error;
 	private int generation;
 
-	private boolean deleteModalOpen;
+	boolean deleteModalOpen;
+	private boolean deleteNeedsOpen;
 	private LibraryItem pendingDelete;
-	private boolean renameModalOpen;
+	boolean renameModalOpen;
+	private boolean renameNeedsOpen;
 	private LibraryItem pendingRename;
-	private float railWidth = 186.0f;
+	float railWidth = 186.0f;
 
 	public ReplayListScreen(Screen parent) {
 		super(Text.translatable("moment.replays"));
@@ -108,7 +115,7 @@ public final class ReplayListScreen extends ImGuiScreen {
 		});
 	}
 
-	private List<LibraryItem> visibleItems() {
+	List<LibraryItem> visibleItems() {
 		String q = searchBuf.get().trim().toLowerCase(Locale.ROOT);
 		List<LibraryItem> out = new ArrayList<>();
 		if (section == LibrarySection.PROJECTS) {
@@ -173,10 +180,13 @@ public final class ReplayListScreen extends ImGuiScreen {
 			this.client.setScreen(new ExportSettingsScreen(this, file, project.totalExportDurationMs(0L), project));
 		} else if (item.recording() != null && item.recording().playable()) {
 			ReplayEntry selected = item.recording();
-			ReplayProject rawProj = new ReplayProject();
+			ReplayProject existing = ReplayProject.loadIfExists(selected.id());
+			ReplayProject rawProj = existing != null ? existing : new ReplayProject();
 			rawProj.replayId = selected.id();
-			rawProj.primaryRecording = selected.fileName();
-			if (selected.clipEndMs() > 0L) {
+			if (rawProj.primaryRecording == null || rawProj.primaryRecording.isBlank()) {
+				rawProj.primaryRecording = selected.fileName();
+			}
+			if (existing == null && selected.clipEndMs() > 0L) {
 				rawProj.setTrimIn(selected.clipStartMs());
 				rawProj.setTrimOut(selected.clipEndMs());
 			}
@@ -196,17 +206,19 @@ public final class ReplayListScreen extends ImGuiScreen {
 		}
 	}
 
-	private void startRename(LibraryItem item) {
+	void startRename(LibraryItem item) {
 		if (item == null) return;
 		pendingRename = item;
 		modalInputBuf.set(item.isProject() ? item.project().displayName() : item.recording().effectiveTitle());
 		renameModalOpen = true;
+		renameNeedsOpen = true;
 	}
 
 	private void startDelete(LibraryItem item) {
 		if (item == null) return;
 		pendingDelete = item;
 		deleteModalOpen = true;
+		deleteNeedsOpen = true;
 	}
 
 	@Override
@@ -269,7 +281,7 @@ public final class ReplayListScreen extends ImGuiScreen {
 			if (ImGui.beginChild("##lib_rail", Math.max(40.0f, railW - 3.0f), fullH, false, ImGuiWindowFlags.NoScrollbar)) {
 				ImGui.setCursorPos(14.0f, 12.0f);
 				ImGui.pushFont(ImGuiBackend.fontSmall());
-				ImGui.textColored(ImGuiTheme.TEXT_MUTED, "Moment v0.1.0");
+				ImGui.textColored(ImGuiTheme.TEXT_MUTED, MOD_VERSION_LABEL);
 				ImGui.popFont();
 				ImGui.setCursorPos(10.0f, 38.0f);
 
@@ -295,7 +307,8 @@ public final class ReplayListScreen extends ImGuiScreen {
 				if (ImGuiTheme.navButton("##nav_folder", "folder", "Open Folder", false, navW, 30.0f)) {
 					try {
 						Files.createDirectories(ReplayFiles.recordingsDir());
-					} catch (IOException ignored) {
+					} catch (IOException e) {
+						org.slf4j.LoggerFactory.getLogger("moment").warn("could not create recordings dir: {}", e.toString());
 					}
 					Util.getOperatingSystem().open(ReplayFiles.recordingsDir().toFile());
 				}
@@ -330,12 +343,16 @@ public final class ReplayListScreen extends ImGuiScreen {
 			close();
 		}
 
-		if (renameModalOpen) {
-			drawRenameModal();
+		if (renameNeedsOpen) {
+			renameNeedsOpen = false;
+			ImGui.openPopup("##rename_modal");
 		}
-		if (deleteModalOpen) {
-			drawDeleteModal();
+		if (deleteNeedsOpen) {
+			deleteNeedsOpen = false;
+			ImGui.openPopup("##delete_modal");
 		}
+		drawRenameModal();
+		drawDeleteModal();
 	}
 
 	private void drawMainPane(MinecraftClient client) {
@@ -345,7 +362,7 @@ public final class ReplayListScreen extends ImGuiScreen {
 			ImGui.pushFont(ImGuiBackend.fontSmallMedium());
 			ImGui.textColored(ImGuiTheme.ACCENT_GLOW, "Active: " + playback.fileName());
 			ImGui.popFont();
-			ImGui.sameLine(paneW - 64.0f);
+			ImGui.sameLine(14.0f + paneW - 64.0f);
 			if (ImGuiTheme.chromeButton("##lib_stop", null, "Stop", 64.0f, 24.0f, ImGuiTheme.ButtonKind.DANGER)) {
 				ImGuiBackend.runAfterFrame(() -> {
 					ReplayManager.stop(client, true);
@@ -459,7 +476,8 @@ public final class ReplayListScreen extends ImGuiScreen {
 			float availW = Math.max(200.0f, ImGui.getContentRegionAvailX());
 			float rowNameW = Math.max(110.0f, availW - typeW - durW - dateW - 14.0f);
 			ImDrawList dl = ImGui.getWindowDrawList();
-
+			ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, 0.0f, 0.0f);
+			try {
 			for (int i = 0; i < items.size(); i++) {
 				LibraryItem item = items.get(i);
 				boolean sel = (i == selectedIndex);
@@ -540,6 +558,9 @@ public final class ReplayListScreen extends ImGuiScreen {
 				dl.addText(rDateX, monoY, sel ? ImGuiTheme.TEXT : ImGuiTheme.TEXT_DIM, dateStr);
 				ImGui.popFont();
 			}
+			} finally {
+				ImGui.popStyleVar();
+			}
 		}
 		ImGui.endChild();
 		ImGui.popStyleColor();
@@ -550,11 +571,30 @@ public final class ReplayListScreen extends ImGuiScreen {
 		float bh = 30.0f;
 		boolean has = selected != null;
 		boolean playable = has && (selected.isProject() || selected.recording().playable());
+		boolean showNewProj = selected == null || !selected.isProject();
+
+		float wWatch = selected != null && selected.isProject() ? 116.0f : 96.0f;
+		float wNewProj = showNewProj ? 104.0f : 0.0f;
+		float wShaders = 80.0f;
+		float wExport = 74.0f;
+		float wRename = 78.0f;
+		float delW = 88.0f;
+		int gapCount = showNewProj ? 5 : 4;
+		float needed = wWatch + wNewProj + wShaders + wExport + wRename + delW + gap * gapCount;
+		if (needed > paneW && needed > 0.0f) {
+			float scale = Math.max(0.62f, (paneW - gap * gapCount) / (needed - gap * gapCount));
+			wWatch = Math.floor(wWatch * scale) == 0 ? wWatch : (float) Math.floor(wWatch * scale);
+			wNewProj = showNewProj ? (float) Math.floor(wNewProj * scale) : 0.0f;
+			wShaders = (float) Math.floor(wShaders * scale);
+			wExport = (float) Math.floor(wExport * scale);
+			wRename = (float) Math.floor(wRename * scale);
+			delW = (float) Math.floor(delW * scale);
+		}
 
 		ImGui.beginDisabled(!playable);
 		if (ImGuiTheme.chromeButton("##act_watch", "play",
 				selected != null && selected.isProject() ? "Open Studio" : "Watch",
-				selected != null && selected.isProject() ? 116.0f : 96.0f, bh, ImGuiTheme.ButtonKind.PRIMARY)) {
+				wWatch, bh, ImGuiTheme.ButtonKind.PRIMARY)) {
 			if (selected.isProject()) {
 				openProject(selected.project());
 			} else {
@@ -562,29 +602,30 @@ public final class ReplayListScreen extends ImGuiScreen {
 			}
 		}
 		ImGui.sameLine(0.0f, gap);
-		if (selected == null || !selected.isProject()) {
-			if (ImGuiTheme.chromeButton("##act_newproj", null, "New Project", 104.0f, bh, ImGuiTheme.ButtonKind.SUBTLE)
+		if (showNewProj) {
+			if (ImGuiTheme.chromeButton("##act_newproj", null, "New Project", wNewProj, bh, ImGuiTheme.ButtonKind.SUBTLE)
 					&& selected != null) {
 				createProjectFrom(selected.recording());
 			}
 			ImGui.sameLine(0.0f, gap);
 		}
-		if (ImGuiTheme.chromeButton("##act_shaders", null, "Shaders", 80.0f, bh, ImGuiTheme.ButtonKind.SUBTLE)) {
+		if (ImGuiTheme.chromeButton("##act_shaders", null, "Shaders", wShaders, bh, ImGuiTheme.ButtonKind.SUBTLE)) {
 			openShaders(selected);
 		}
 		ImGui.sameLine(0.0f, gap);
-		if (ImGuiTheme.chromeButton("##act_export", null, "Export", 74.0f, bh, ImGuiTheme.ButtonKind.SUBTLE)) {
+		if (ImGuiTheme.chromeButton("##act_export", null, "Export", wExport, bh, ImGuiTheme.ButtonKind.SUBTLE)) {
 			exportItem(selected);
 		}
 		ImGui.endDisabled();
 
 		ImGui.beginDisabled(!has);
 		ImGui.sameLine(0.0f, gap);
-		if (ImGuiTheme.chromeButton("##act_rename", null, "Rename", 78.0f, bh, ImGuiTheme.ButtonKind.SUBTLE)) {
+		if (ImGuiTheme.chromeButton("##act_rename", null, "Rename", wRename, bh, ImGuiTheme.ButtonKind.SUBTLE)) {
 			startRename(selected);
 		}
-		float delW = 88.0f;
-		ImGui.sameLine(Math.max(ImGui.getCursorPosX() + 8.0f, paneW - delW));
+		float afterPrevX = ImGui.getItemRectMaxX() - ImGui.getWindowPosX() + gap;
+		float rightAlignX = 14.0f + paneW - delW;
+		ImGui.sameLine(Math.max(afterPrevX, rightAlignX));
 		if (ImGuiTheme.chromeButton("##act_del", "trash", "Delete", delW, bh, ImGuiTheme.ButtonKind.DANGER)) {
 			startDelete(selected);
 		}
@@ -600,21 +641,27 @@ public final class ReplayListScreen extends ImGuiScreen {
 		ImGui.setNextWindowSize(mw, mh, ImGuiCond.Always);
 		int flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove
 				| ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoScrollbar;
-		ImGui.pushStyleVar(imgui.flag.ImGuiStyleVar.WindowPadding, 0.0f, 0.0f);
-		ImGui.pushStyleColor(ImGuiCol.WindowBg, ImGuiTheme.BG_PANEL_SOLID);
+		ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 0.0f, 0.0f);
+		ImGui.pushStyleColor(ImGuiCol.PopupBg, ImGuiTheme.BG_PANEL_SOLID);
 		ImGui.pushStyleColor(ImGuiCol.Border, ImGuiTheme.BORDER_STRONG);
-		boolean closeModal = false;
-		if (ImGui.begin("##rename_modal", flags)) {
+		if (ImGui.beginPopupModal("##rename_modal", flags)) {
+			if (!renameModalOpen) {
+				ImGui.closeCurrentPopup();
+			}
 			ImGuiTheme.drawWindowShadow();
 			String title = pendingRename != null && pendingRename.isProject() ? "Rename Project" : "Rename Recording";
-			closeModal = ImGuiTheme.windowHeader("##ren_m_hdr", "library", title, 36.0f);
+			boolean closeModal = ImGuiTheme.windowHeader("##ren_m_hdr", "library", title, 36.0f);
 			ImGui.setCursorPos(16.0f, 52.0f);
 			ImGui.setNextItemWidth(mw - 32.0f);
+			if (ImGui.isWindowAppearing()) {
+				ImGui.setKeyboardFocusHere();
+			}
 			boolean enter = ImGui.inputText("##rename_input", modalInputBuf, imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue);
 			float bw = (mw - 40.0f) * 0.5f;
 			ImGui.setCursorPos(16.0f, mh - 44.0f);
-			if (ImGuiTheme.chromeButton("##ren_cancel", null, "Cancel", bw, 30.0f, ImGuiTheme.ButtonKind.SUBTLE)) {
+			if (closeModal || ImGuiTheme.chromeButton("##ren_cancel", null, "Cancel", bw, 30.0f, ImGuiTheme.ButtonKind.SUBTLE)) {
 				renameModalOpen = false;
+				ImGui.closeCurrentPopup();
 			}
 			ImGui.sameLine(0.0f, 8.0f);
 			if (ImGuiTheme.chromeButton("##ren_save", null, "Save", bw, 30.0f, ImGuiTheme.ButtonKind.PRIMARY) || enter) {
@@ -632,14 +679,14 @@ public final class ReplayListScreen extends ImGuiScreen {
 					reload();
 				}
 				renameModalOpen = false;
+				ImGui.closeCurrentPopup();
 			}
-		}
-		ImGui.end();
-		ImGui.popStyleColor(2);
-		ImGui.popStyleVar();
-		if (closeModal) {
+			ImGui.endPopup();
+		} else {
 			renameModalOpen = false;
 		}
+		ImGui.popStyleColor(2);
+		ImGui.popStyleVar();
 	}
 
 	private void drawDeleteModal() {
@@ -651,14 +698,16 @@ public final class ReplayListScreen extends ImGuiScreen {
 		ImGui.setNextWindowSize(mw, mh, ImGuiCond.Always);
 		int flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove
 				| ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoScrollbar;
-		ImGui.pushStyleVar(imgui.flag.ImGuiStyleVar.WindowPadding, 0.0f, 0.0f);
-		ImGui.pushStyleColor(ImGuiCol.WindowBg, ImGuiTheme.BG_PANEL_SOLID);
+		ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 0.0f, 0.0f);
+		ImGui.pushStyleColor(ImGuiCol.PopupBg, ImGuiTheme.BG_PANEL_SOLID);
 		ImGui.pushStyleColor(ImGuiCol.Border, ImGuiTheme.DANGER_BORDER);
-		boolean closeModal = false;
-		if (ImGui.begin("##delete_modal", flags)) {
+		if (ImGui.beginPopupModal("##delete_modal", flags)) {
+			if (!deleteModalOpen) {
+				ImGui.closeCurrentPopup();
+			}
 			ImGuiTheme.drawWindowShadow();
 			String title = pendingDelete != null && pendingDelete.isProject() ? "Delete Project?" : "Delete Recording?";
-			closeModal = ImGuiTheme.windowHeader("##del_m_hdr", "trash", title, 36.0f);
+			boolean closeModal = ImGuiTheme.windowHeader("##del_m_hdr", "trash", title, 36.0f);
 			ImGui.setCursorPos(16.0f, 52.0f);
 			ImGui.pushTextWrapPos(mw - 16.0f);
 			if (pendingDelete != null && pendingDelete.isProject()) {
@@ -670,8 +719,9 @@ public final class ReplayListScreen extends ImGuiScreen {
 			ImGui.popTextWrapPos();
 			float bw = (mw - 40.0f) * 0.5f;
 			ImGui.setCursorPos(16.0f, mh - 44.0f);
-			if (ImGuiTheme.chromeButton("##del_cancel", null, "Cancel", bw, 30.0f, ImGuiTheme.ButtonKind.SUBTLE)) {
+			if (closeModal || ImGuiTheme.chromeButton("##del_cancel", null, "Cancel", bw, 30.0f, ImGuiTheme.ButtonKind.SUBTLE)) {
 				deleteModalOpen = false;
+				ImGui.closeCurrentPopup();
 			}
 			ImGui.sameLine(0.0f, 8.0f);
 			if (ImGuiTheme.chromeButton("##del_ok", "trash", "Delete", bw, 30.0f, ImGuiTheme.ButtonKind.DANGER)) {
@@ -689,14 +739,14 @@ public final class ReplayListScreen extends ImGuiScreen {
 					}
 				}
 				deleteModalOpen = false;
+				ImGui.closeCurrentPopup();
 			}
-		}
-		ImGui.end();
-		ImGui.popStyleColor(2);
-		ImGui.popStyleVar();
-		if (closeModal) {
+			ImGui.endPopup();
+		} else {
 			deleteModalOpen = false;
 		}
+		ImGui.popStyleColor(2);
+		ImGui.popStyleVar();
 	}
 
 	public static final class CreateProjectScreen extends ImGuiScreen {
@@ -743,7 +793,8 @@ public final class ReplayListScreen extends ImGuiScreen {
 				if (dur <= 0L) {
 					dur = r.durationMs();
 				}
-			} catch (IOException ignored) {
+			} catch (IOException e) {
+				org.slf4j.LoggerFactory.getLogger("moment").warn("could not read header for new project {}: {}", recordingFile, e.toString());
 			}
 			ReplayProject created = ReplayProject.createNamed(name, recordingFile, replayId, header, dur);
 			if (created.clipSegments.isEmpty() && dur > 0L) {

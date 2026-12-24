@@ -31,12 +31,29 @@ public final class ReplayManager {
 	private static boolean endAnnounced;
 	private static long pendingSeekMs = -1;
 	private static boolean pendingOpenEditor;
+	private static Boolean pendingPaused;
 	private static ReplayProject pendingProject;
 	private static RenderProfile replayProfile;
 	private static ReplayProject activeProject;
 	private static int appliedKeyframe = -2;
 	private static volatile boolean loading;
 	private static int pauseSeekGeneration;
+	private static int activeSegmentIndex;
+	private static int pendingSegmentIndex = -1;
+	private static int replayLoadCount;
+
+	public enum CutActionKind {
+		CONTINUE,
+		SEEK_FORWARD,
+		SEEK_BACKWARD,
+		SWITCH_RECORDING,
+		PAUSE_END
+	}
+
+	public record CutAction(CutActionKind kind, int targetSegmentIndex, long targetMs, String recordingFile) {
+		static final CutAction CONTINUE = new CutAction(CutActionKind.CONTINUE, -1, -1L, "");
+		static final CutAction PAUSE_END = new CutAction(CutActionKind.PAUSE_END, -1, -1L, "");
+	}
 
 	private ReplayManager() {
 	}
@@ -57,6 +74,14 @@ public final class ReplayManager {
 
 	public static int pauseSeekGeneration() {
 		return pauseSeekGeneration;
+	}
+
+	public static int replayLoadCount() {
+		return replayLoadCount;
+	}
+
+	public static int activeSegmentIndex() {
+		return activeSegmentIndex;
 	}
 
 	public static boolean isSeeking() {
@@ -179,6 +204,11 @@ public final class ReplayManager {
 	}
 
 	public static void switchProjectRecording(MinecraftClient client, Path file, long seekMs, boolean keepEditor) {
+		switchProjectRecording(client, file, seekMs, keepEditor, -1);
+	}
+
+	public static void switchProjectRecording(
+			MinecraftClient client, Path file, long seekMs, boolean keepEditor, int targetSegmentIndex) {
 		if (client == null || file == null) {
 			return;
 		}
@@ -187,7 +217,9 @@ public final class ReplayManager {
 		stopKeepOverrides(client);
 		pendingProject = proj;
 		pendingSeekMs = Math.max(0L, seekMs);
+		pendingSegmentIndex = targetSegmentIndex;
 		pendingOpenEditor = keepEditor;
+		pendingPaused = wasPaused;
 		pending = file;
 		if (client.world == null && client.player == null) {
 			pending = null;
@@ -293,18 +325,23 @@ public final class ReplayManager {
 				stop(client, false);
 				return;
 			}
-			if (!active.isPaused() && !ReplayExporter.isExporting() && active.clockMs() >= active.clipEndMs()
-					&& active.clipEndMs() < active.durationMs()) {
+			boolean hasSegments = activeProject != null && activeProject.clipSegments != null
+					&& !activeProject.clipSegments.isEmpty();
+			if (!active.isPaused() && !ReplayExporter.isExporting() && !hasSegments
+					&& active.clockMs() >= active.clipEndMs() && active.clipEndMs() < active.durationMs()) {
 				active.setPaused(true);
 			}
-			if (!active.isPaused() && activeProject != null && activeProject.clipSegments != null
-					&& !activeProject.clipSegments.isEmpty()) {
+			if (!active.isPaused() && hasSegments) {
 				skipCutGapIfPlaying(client);
 			}
 			applyVisualAndCameraState(client, active.currentTimeMs());
 			if (active.ended() && !endAnnounced) {
-				endAnnounced = true;
-				message(client, Text.translatable("moment.replay.ended"));
+				boolean moreSegments = hasSegments
+						&& activeSegmentIndex + 1 < activeProject.exportSegments(active.durationMs()).size();
+				if (!moreSegments) {
+					endAnnounced = true;
+					message(client, Text.translatable("moment.replay.ended"));
+				}
 			}
 		} catch (Throwable t) {
 			LOGGER.error("replay failed at {} ms", active.positionMs(), t);
@@ -320,42 +357,128 @@ public final class ReplayManager {
 	}
 
 	private static void skipCutGapIfPlaying(MinecraftClient client) throws IOException {
-		long nowMs = active.clockMs();
 		String currentName = activeFile != null ? activeFile.getFileName().toString() : "";
-		List<ReplayProject.ClipSegment> segs = activeProject.exportSegments(active.durationMs());
-		boolean seenCurrent = false;
-		for (int i = 0; i < segs.size(); i++) {
-			ReplayProject.ClipSegment seg = segs.get(i);
-			String segRec = activeProject.recordingForSegment(seg);
-			boolean sameRec = segRec.isBlank() || segRec.equals(currentName);
-			if (sameRec && nowMs >= seg.startMs() && nowMs <= seg.endMs()) {
-				return;
+		CutAction action = evaluateCutAction(
+				activeProject, currentName, active.durationMs(), active.clockMs(), activeSegmentIndex, active.ended());
+		switch (action.kind()) {
+			case CONTINUE -> {
+				if (action.targetSegmentIndex() >= 0) {
+					activeSegmentIndex = action.targetSegmentIndex();
+				}
 			}
-			if (sameRec && nowMs < seg.startMs() && !activeProject.hasMultipleRecordings()) {
-				active.seekTo(seg.startMs());
+			case SEEK_FORWARD -> {
+				activeSegmentIndex = action.targetSegmentIndex();
+				active.seekTo(action.targetMs());
 				clearTransientVisualsAndAudio(client);
 				active.resetWallClock();
-				return;
 			}
-			if (sameRec && nowMs > seg.endMs()) {
-				seenCurrent = true;
-				if (i + 1 < segs.size()) {
-					ReplayProject.ClipSegment next = segs.get(i + 1);
-					String nextRec = activeProject.recordingForSegment(next);
-					if (!nextRec.isBlank() && !nextRec.equals(currentName)) {
-						Path nextFile = ReplayFiles.resolveRecording(nextRec);
-						if (nextFile != null) {
-							switchProjectRecording(client, nextFile, next.startMs(),
-									client.currentScreen instanceof ReplayEditorScreen);
-							return;
-						}
-					}
+			case SEEK_BACKWARD -> seekToSegment(client, action.targetMs(), action.targetSegmentIndex());
+			case SWITCH_RECORDING -> {
+				Path nextFile = ReplayFiles.resolveRecording(action.recordingFile());
+				if (nextFile != null) {
+					switchProjectRecording(client, nextFile, action.targetMs(),
+							client.currentScreen instanceof ReplayEditorScreen, action.targetSegmentIndex());
+				} else {
+					active.setPaused(true);
+				}
+			}
+			case PAUSE_END -> active.setPaused(true);
+		}
+	}
+
+	/**
+	 * Decides the next playback transition for multi-segment projects while keeping the active
+	 * segment sticky so reordered or post-cut segments never trigger backward reload loops.
+	 */
+	public static CutAction evaluateCutAction(
+			ReplayProject project, String currentFileName, long durationMs, long nowMs, int currentSegmentIndex) {
+		return evaluateCutAction(project, currentFileName, durationMs, nowMs, currentSegmentIndex, false);
+	}
+
+	public static CutAction evaluateCutAction(
+			ReplayProject project, String currentFileName, long durationMs, long nowMs, int currentSegmentIndex,
+			boolean playbackEnded) {
+		if (project == null) {
+			return CutAction.CONTINUE;
+		}
+		List<ReplayProject.ClipSegment> segs = project.exportSegments(durationMs);
+		if (segs.isEmpty()) {
+			return CutAction.CONTINUE;
+		}
+		boolean currentEndedAtLimit = false;
+		if (currentSegmentIndex >= 0 && currentSegmentIndex < segs.size()) {
+			ReplayProject.ClipSegment cur = segs.get(currentSegmentIndex);
+			if (isSameRecording(project, cur, currentFileName)) {
+				currentEndedAtLimit = playbackEnded && nowMs >= cur.endMs();
+				if (!currentEndedAtLimit && nowMs >= cur.startMs() && nowMs <= cur.endMs()) {
+					return CutAction.CONTINUE;
 				}
 			}
 		}
-		if (seenCurrent || !activeProject.hasMultipleRecordings()) {
-			active.setPaused(true);
+		if (!currentEndedAtLimit) {
+			for (int j = 0; j < segs.size(); j++) {
+				ReplayProject.ClipSegment seg = segs.get(j);
+				if (isSameRecording(project, seg, currentFileName) && nowMs >= seg.startMs() && nowMs <= seg.endMs()) {
+					return new CutAction(CutActionKind.CONTINUE, j, -1L, "");
+				}
+			}
 		}
+		if (currentSegmentIndex >= 0 && currentSegmentIndex < segs.size()) {
+			ReplayProject.ClipSegment cur = segs.get(currentSegmentIndex);
+			if (isSameRecording(project, cur, currentFileName)) {
+				if (nowMs < cur.startMs() && !project.hasMultipleRecordings()) {
+					return new CutAction(CutActionKind.SEEK_FORWARD, currentSegmentIndex, cur.startMs(), currentFileName);
+				}
+				if (nowMs > cur.endMs() || currentEndedAtLimit) {
+					int nextIdx = currentSegmentIndex + 1;
+					if (nextIdx < segs.size()) {
+						ReplayProject.ClipSegment next = segs.get(nextIdx);
+						String nextRec = project.recordingForSegment(next);
+						if (!nextRec.isBlank() && !nextRec.equals(currentFileName)) {
+							return new CutAction(CutActionKind.SWITCH_RECORDING, nextIdx, next.startMs(), nextRec);
+						}
+						if (next.startMs() < nowMs) {
+							return new CutAction(CutActionKind.SEEK_BACKWARD, nextIdx, next.startMs(), currentFileName);
+						}
+						return new CutAction(CutActionKind.SEEK_FORWARD, nextIdx, next.startMs(), currentFileName);
+					}
+					return CutAction.PAUSE_END;
+				}
+			}
+		}
+		for (int j = 0; j < segs.size(); j++) {
+			ReplayProject.ClipSegment seg = segs.get(j);
+			if (isSameRecording(project, seg, currentFileName) && seg.startMs() > nowMs) {
+				return new CutAction(CutActionKind.SEEK_FORWARD, j, seg.startMs(), currentFileName);
+			}
+		}
+		return CutAction.PAUSE_END;
+	}
+
+	private static boolean isSameRecording(ReplayProject project, ReplayProject.ClipSegment seg, String currentFileName) {
+		String segRec = project.recordingForSegment(seg);
+		return segRec.isBlank() || segRec.equals(currentFileName);
+	}
+
+	private static int findSegmentIndexContaining(
+			ReplayProject project, Path file, long durationMs, long nowMs) {
+		if (project == null) {
+			return 0;
+		}
+		String currentName = file != null ? file.getFileName().toString() : "";
+		List<ReplayProject.ClipSegment> segs = project.exportSegments(durationMs);
+		for (int i = 0; i < segs.size(); i++) {
+			ReplayProject.ClipSegment seg = segs.get(i);
+			if (isSameRecording(project, seg, currentName) && nowMs >= seg.startMs() && nowMs <= seg.endMs()) {
+				return i;
+			}
+		}
+		for (int i = 0; i < segs.size(); i++) {
+			if (isSameRecording(project, segs.get(i), currentName)) {
+				return i;
+			}
+		}
+		return 0;
 	}
 
 	private static void start(MinecraftClient client, Path file) {
@@ -381,10 +504,11 @@ public final class ReplayManager {
 			appliedKeyframe = replayProfile.keyframeIndexAt(0);
 			long start = System.currentTimeMillis();
 			active = ReplayPlayback.open(client, file);
+			replayLoadCount++;
 			activeFile = file;
 			activeProject = explicitProject != null
 					? explicitProject
-					: ReplayProject.loadOrCreate(id, active.header(), active.durationMs());
+					: ReplayProject.loadOrCreate(id, active.clipOriginMs(), active.clipEndMs());
 			if (activeProject.primaryRecording == null || activeProject.primaryRecording.isBlank()) {
 				activeProject.primaryRecording = file.getFileName().toString();
 			}
@@ -400,10 +524,22 @@ public final class ReplayManager {
 				active.seekTo(seek);
 			} else if (!ReplayExporter.isExporting()) {
 				long origin = active.clipOriginMs();
-				long initialSeek = activeProject.trimInMs() > origin ? activeProject.trimInMs() : origin;
+				long initialSeek;
+				if (activeProject.clipSegments != null && !activeProject.clipSegments.isEmpty()) {
+					initialSeek = Math.max(origin, activeProject.clipSegments.getFirst().startMs());
+				} else {
+					initialSeek = activeProject.trimInMs() > origin ? activeProject.trimInMs() : origin;
+				}
 				if (initialSeek > 0L) {
 					active.seekTo(initialSeek);
 				}
+			}
+			if (pendingSegmentIndex >= 0) {
+				int segCount = activeProject.exportSegments(active.durationMs()).size();
+				activeSegmentIndex = Math.max(0, Math.min(Math.max(0, segCount - 1), pendingSegmentIndex));
+				pendingSegmentIndex = -1;
+			} else {
+				activeSegmentIndex = findSegmentIndexContaining(activeProject, activeFile, active.durationMs(), active.clockMs());
 			}
 			applyFrameState(client, active.currentTimeMs());
 			clearTransientVisualsAndAudio(client);
@@ -411,9 +547,12 @@ public final class ReplayManager {
 			active.resetWallClock();
 			if (pendingOpenEditor) {
 				pendingOpenEditor = false;
-				active.setPaused(true);
+				active.setPaused(pendingPaused != null ? pendingPaused : true);
 				client.setScreen(new ReplayEditorScreen());
+			} else if (pendingPaused != null) {
+				active.setPaused(pendingPaused);
 			}
+			pendingPaused = null;
 			LOGGER.info("replay loaded {} ({} ms)", file.getFileName(), System.currentTimeMillis() - start);
 		} catch (Throwable t) {
 			active = null;
@@ -433,15 +572,23 @@ public final class ReplayManager {
 
 	/** Forward seeks apply frames immediately; backward seeks reopen the replay at the new point. */
 	public static void seek(MinecraftClient client, long targetMs) {
+		seekToSegment(client, targetMs, -1);
+	}
+
+	public static void seekToSegment(MinecraftClient client, long targetMs, int targetSegmentIndex) {
 		ReplayPlayback playback = active;
 		if (playback == null) {
 			return;
 		}
 		clearTransientVisualsAndAudio(client);
 		long clamped = Math.max(playback.clipOriginMs(), Math.min(playback.clipEndMs(), targetMs));
+		int resolvedSegIdx = targetSegmentIndex >= 0
+				? targetSegmentIndex
+				: findSegmentIndexContaining(activeProject, activeFile, playback.durationMs(), clamped);
 		if (clamped >= playback.clockMs()) {
 			try {
 				playback.seekTo(clamped);
+				activeSegmentIndex = resolvedSegIdx;
 				applyFrameState(client, playback.currentTimeMs());
 				clearTransientVisualsAndAudio(client);
 				pauseSeekGeneration++;
@@ -469,7 +616,9 @@ public final class ReplayManager {
 		if (file != null) {
 			pendingProject = prevProject;
 			pendingSeekMs = clamped;
+			pendingSegmentIndex = resolvedSegIdx;
 			pendingOpenEditor = wasEditor;
+			pendingPaused = wasPaused;
 			pending = file;
 			if (client.world == null && client.player == null) {
 				pending = null;
@@ -582,6 +731,9 @@ public final class ReplayManager {
 		replayProfile = null;
 		activeProject = null;
 		appliedKeyframe = -2;
+		activeSegmentIndex = 0;
+		pendingSegmentIndex = -1;
+		pendingPaused = null;
 		ReplayCameraController.onReplayStop(client);
 		ReplayPlayerController.onReplayStop(client);
 		ReplayGuiController.onReplayStop(client);
@@ -612,6 +764,9 @@ public final class ReplayManager {
 		replayProfile = null;
 		activeProject = null;
 		appliedKeyframe = -2;
+		activeSegmentIndex = 0;
+		pendingSegmentIndex = -1;
+		pendingPaused = null;
 		ReplayCameraController.onReplayStop(client);
 		ReplayPlayerController.onReplayStop(client);
 		ReplayGuiController.onReplayStop(client);

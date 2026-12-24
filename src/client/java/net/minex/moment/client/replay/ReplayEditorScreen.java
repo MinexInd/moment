@@ -16,6 +16,7 @@ import net.minecraft.client.gui.screen.TitleScreen;
 import net.minecraft.client.input.KeyInput;
 import net.minecraft.text.Text;
 import net.minecraft.util.Util;
+import net.minex.moment.client.MomentClient;
 import net.minex.moment.client.MomentHud;
 import net.minex.moment.client.export.ExportSettingsScreen;
 import net.minex.moment.client.imgui.ImGuiBackend;
@@ -68,6 +69,8 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 
 	private DragTarget dragTarget = DragTarget.NONE;
 	private int selectedEnvKf = -1;
+	private RenderProfile.Keyframe draggedEnvKf;
+	private volatile boolean pickerLoading;
 	private int selectedSegment;
 	private int draggedClipIndex = -1;
 	private long dragOrigStartMs;
@@ -241,7 +244,10 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 			ImGui.setCursorPos(16.0f, 72.0f);
 			ImGui.pushStyleColor(ImGuiCol.ChildBg, ImGuiTheme.BG_CARD);
 			if (ImGui.beginChild("##add_clip_list", mw - 32.0f, mh - 128.0f, false)) {
-				if (pickerEntries.isEmpty()) {
+				if (pickerLoading) {
+					ImGui.setCursorPos(12.0f, 12.0f);
+					ImGui.textColored(ImGuiTheme.TEXT_DIM, "Scanning recordings...");
+				} else if (pickerEntries.isEmpty()) {
 					ImGui.setCursorPos(12.0f, 12.0f);
 					ImGui.textColored(ImGuiTheme.TEXT_DIM, "No playable recordings found.");
 				} else {
@@ -309,19 +315,20 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 			ImGui.setCursorPos(18.0f, 48.0f);
 			ImGui.pushStyleColor(ImGuiCol.ChildBg, 0x00000000);
 			if (ImGui.beginChild("##help_rows", mw - 36.0f, mh - 104.0f, false)) {
-				helpRow("Space", "Play / Pause");
+				helpRow("Space / J", "Play / Pause");
+				helpRow("O", "Cycle playback speed");
 				helpRow("Left / Right", "Step 1s (Shift: 0.1s)");
 				helpRow("Double-Click Viewport", "Toggle Free Cam / Player POV");
 				helpRow("Drag Viewport", "Look around (auto-switches to Free Cam)");
 				helpRow("Scroll Viewport", "Zoom / Dolly Free Cam");
 				helpRow("V / Shift+V", "Toggle POV / Cycle Camera Mode");
-				helpRow("B / Ctrl+B", "Split clip at playhead");
+				helpRow("S / B / Ctrl+B", "Split clip at playhead");
 				helpRow("Delete / Backspace", "Delete selected clip or env keyframe");
 				helpRow("Ctrl+Z", "Undo last edit");
 				helpRow("Ctrl+Scroll Timeline", "Zoom timeline in / out");
 				helpRow("F1", "Hide / Show Studio UI");
 				helpRow("H", "Toggle this shortcuts panel");
-				helpRow("M / Esc", "Return to game / Fly Mode");
+				helpRow("M / Esc", "Return to playback");
 			}
 			ImGui.endChild();
 			ImGui.popStyleColor();
@@ -427,8 +434,10 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 			return false;
 		}
 		double scale = this.client.getWindow().getScaleFactor();
-		double px = scaledX * scale;
-		double py = scaledY * scale;
+		float fbScaleX = ImGuiBackend.isInitialized() ? ImGui.getIO().getDisplayFramebufferScaleX() : 1.0f;
+		float fbScaleY = ImGuiBackend.isInitialized() ? ImGui.getIO().getDisplayFramebufferScaleY() : 1.0f;
+		double px = (scaledX * scale) / (fbScaleX > 0.0f ? fbScaleX : 1.0f);
+		double py = (scaledY * scale) / (fbScaleY > 0.0f ? fbScaleY : 1.0f);
 		return px >= vpX1 && px <= vpX2 && py >= vpY1 && py <= vpY2;
 	}
 
@@ -467,8 +476,13 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 			close();
 			return true;
 		}
-		if (key == GLFW.GLFW_KEY_SPACE && playback != null && !ReplayCameraController.matchesMovementKey(this.client, key)) {
+		if ((key == GLFW.GLFW_KEY_SPACE || key == GLFW.GLFW_KEY_J) && playback != null
+				&& !ReplayCameraController.matchesMovementKey(this.client, key)) {
 			playback.togglePaused();
+			return true;
+		}
+		if (key == GLFW.GLFW_KEY_O && playback != null && !ReplayCameraController.matchesMovementKey(this.client, key)) {
+			MomentClient.cycleReplaySpeed(playback);
 			return true;
 		}
 		if (key == GLFW.GLFW_KEY_LEFT) {
@@ -701,7 +715,8 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 				} else if (Files.isDirectory(p)) {
 					initialPath = p.toAbsolutePath() + java.io.File.separator;
 				}
-			} catch (Exception ignored) {
+			} catch (Exception e) {
+				org.slf4j.LoggerFactory.getLogger("moment").debug("ignoring invalid initial music path {}: {}", cur, e.toString());
 			}
 		}
 		final String defaultPath = initialPath;
@@ -722,7 +737,8 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 						filters,
 						"Audio files (*.mp3, *.wav, *.ogg, *.flac, *.m4a, *.aac)",
 						false);
-			} catch (Throwable ignored) {
+			} catch (Throwable t) {
+				org.slf4j.LoggerFactory.getLogger("moment").warn("music file picker failed: {}", t.toString());
 			} finally {
 				musicDialogOpen = false;
 			}
@@ -792,7 +808,8 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		Path dir = musicDir();
 		try {
 			Files.createDirectories(dir);
-		} catch (IOException ignored) {
+		} catch (IOException e) {
+			org.slf4j.LoggerFactory.getLogger("moment").warn("could not create music dir {}: {}", dir, e.toString());
 		}
 		Util.getOperatingSystem().open(dir.toFile());
 	}
@@ -836,7 +853,8 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		try {
 			Path pName = Path.of(clean).getFileName();
 			if (pName != null) return pName.toString();
-		} catch (Exception ignored) {
+		} catch (Exception e) {
+			org.slf4j.LoggerFactory.getLogger("moment").debug("falling back to string filename parse for {}", clean);
 		}
 		int slash = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'));
 		return slash >= 0 && slash + 1 < clean.length() ? clean.substring(slash + 1) : clean;
@@ -982,13 +1000,27 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 	}
 
 	void openAddClipPicker() {
-		try {
-			pickerEntries = ReplayFiles.scan().stream().filter(ReplayEntry::playable).toList();
-		} catch (IOException e) {
-			pickerEntries = List.of();
-		}
+		pickerEntries = List.of();
+		pickerLoading = true;
 		addClipPickerOpen = true;
 		modalsNeedOpen = true;
+		MinecraftClient mc = this.client;
+		java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+			try {
+				return ReplayFiles.scan().stream().filter(ReplayEntry::playable).toList();
+			} catch (IOException e) {
+				return List.<ReplayEntry>of();
+			}
+		}, Util.getIoWorkerExecutor()).whenComplete((entries, err) -> {
+			if (mc == null) {
+				pickerLoading = false;
+				return;
+			}
+			mc.execute(() -> {
+				pickerEntries = err != null || entries == null ? List.of() : entries;
+				pickerLoading = false;
+			});
+		});
 	}
 
 	private void appendRecordingToProject(ReplayEntry entry) {
@@ -1124,8 +1156,11 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		dragStartMouseTimeMs = mouseTimeMs;
 	}
 
-	void beginEnvKfDrag(int kfIdx) {
+	RenderProfile.Keyframe draggedEnvKf() { return draggedEnvKf; }
+
+	void beginEnvKfDrag(int kfIdx, RenderProfile.Keyframe kf) {
 		selectedEnvKf = kfIdx;
+		draggedEnvKf = kf;
 		dragTarget = DragTarget.ENV_KEYFRAME;
 	}
 
@@ -1179,6 +1214,7 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 				|| dragTarget == DragTarget.CLIP_MOVE || dragTarget == DragTarget.AUDIO_OFFSET) && project != null) {
 			project.save();
 		}
+		draggedEnvKf = null;
 		draggedClipIndex = -1;
 		dragTarget = DragTarget.NONE;
 	}
