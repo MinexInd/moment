@@ -25,6 +25,10 @@ import net.minex.moment.client.mixin.LimbAnimatorAccessor;
 import net.minex.moment.client.mixin.LivingEntityReplayAccessor;
 import net.minex.moment.rec.MomentFormat;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -34,6 +38,7 @@ import java.util.Locale;
  * poses, item-use, cape state, smooth hand swings, and local client sounds.
  */
 public final class ReplayPlayerController {
+	private static final Logger LOGGER = LoggerFactory.getLogger("moment");
 	private static final EntityPose[] ENTITY_POSES = EntityPose.values();
 	private static final SoundCategory[] SOUND_CATEGORIES = SoundCategory.values();
 	private static final long STEADY_SAMPLE_NANOS = 8_000_000L;  // 125 Hz while moving or turning
@@ -96,6 +101,8 @@ public final class ReplayPlayerController {
 	private static int lastAppliedUseTickInt = -1;
 	private static boolean consumeSoundScanDone;
 	private static boolean hasRecordedConsumeSounds;
+	private static Class<?> debugifyTickerCheckedClass;
+	private static Field debugifyTickerField;
 
 	// Capture-time local sound dedup
 	private static final long CAPTURE_SOUND_DEDUP_NANOS = 25_000_000L;
@@ -840,6 +847,7 @@ public final class ReplayPlayerController {
 			int cooldownInt = Math.max(0, (int) Math.floor(replayTicksSinceAttack));
 			livingAcc.moment$setTicksSinceLastAttack(cooldownInt);
 			livingAcc.moment$setTicksSinceHandEquipping(cooldownInt);
+			syncDebugifyAttackTicker(player, cooldownInt);
 
 			if (client.gameRenderer != null && client.gameRenderer.firstPersonRenderer != null) {
 				HeldItemRendererAccessor hir = (HeldItemRendererAccessor) client.gameRenderer.firstPersonRenderer;
@@ -1347,6 +1355,45 @@ public final class ReplayPlayerController {
 
 	private static double wrapDeg(double delta) {
 		return ((delta % 360.0) + 540.0) % 360.0 - 180.0;
+	}
+
+	// Debugify MC-118740 tracks a separate ticker in PlayerEntity.tick(), which replay cancels.
+	static void syncDebugifyAttackTicker(Object player, int ticks) {
+		Class<?> type = player.getClass();
+		Field field = debugifyTickerField;
+		if (type != debugifyTickerCheckedClass) {
+			field = findDeclaredIntField(type, "visualAttackStrengthTicker");
+			debugifyTickerField = field;
+			debugifyTickerCheckedClass = type;
+		}
+		if (field == null) {
+			return;
+		}
+		try {
+			field.setInt(player, ticks);
+		} catch (IllegalAccessException | RuntimeException e) {
+			LOGGER.debug("disabling Debugify attack ticker sync: {}", e.toString());
+			debugifyTickerField = null;
+		}
+	}
+
+	private static Field findDeclaredIntField(Class<?> type, String name) {
+		for (Class<?> cur = type; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+			try {
+				Field f = cur.getDeclaredField(name);
+				if (f.getType() != int.class) {
+					return null;
+				}
+				f.setAccessible(true);
+				return f;
+			} catch (NoSuchFieldException ignored) {
+				// Not mixed into this class; keep walking up the hierarchy.
+			} catch (RuntimeException e) {
+				LOGGER.debug("could not access {}: {}", name, e.toString());
+				return null;
+			}
+		}
+		return null;
 	}
 
 	private static float lerpAngleDeg(float a, float b, double t) {
