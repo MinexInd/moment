@@ -389,10 +389,6 @@ public final class EncoderProber {
 			cmd.add(gameAudioWav.toString());
 		}
 		if (hasMusic) {
-			if (musicTrack.offsetMs() > 0L) {
-				cmd.add("-ss");
-				cmd.add(String.format(Locale.ROOT, "%.3f", musicTrack.offsetMs() / 1000.0));
-			}
 			cmd.add("-i");
 			cmd.add(musicTrack.filePath());
 		}
@@ -400,13 +396,16 @@ public final class EncoderProber {
 		cmd.add("-c:v");
 		cmd.add("copy");
 
+		long delayMs = hasMusic ? Math.max(0L, musicTrack.offsetMs()) : 0L;
+		String delayFilter = delayMs > 0L ? ",adelay=" + delayMs + ":all=1" : "";
+
 		if (hasGame && hasMusic) {
 			float vol = Math.max(0.0f, Math.min(2.0f, musicTrack.volume()));
 			cmd.add("-filter_complex");
 			cmd.add(String.format(Locale.ROOT,
-					"[1:a]asetpts=PTS-STARTPTS[g];[2:a]volume=%.2f,asetpts=PTS-STARTPTS[m];"
+					"[1:a]asetpts=PTS-STARTPTS[g];[2:a]volume=%.2f%s,asetpts=PTS-STARTPTS[m];"
 							+ "[g][m]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]",
-					vol));
+					vol, delayFilter));
 			cmd.add("-map");
 			cmd.add("0:v:0");
 			cmd.add("-map");
@@ -431,7 +430,7 @@ public final class EncoderProber {
 			cmd.add("-map");
 			cmd.add("1:a:0");
 			cmd.add("-filter:a");
-			cmd.add(String.format(Locale.ROOT, "volume=%.2f", vol));
+			cmd.add(String.format(Locale.ROOT, "volume=%.2f%s", vol, delayFilter));
 			cmd.add("-c:a");
 			cmd.add("aac");
 			cmd.add("-b:a");

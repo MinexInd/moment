@@ -305,6 +305,7 @@ public final class ReplayManager {
 			return;
 		}
 		if (active == null) {
+			ReplayMusicPlayer.stop();
 			return;
 		}
 		if (active.isChannelClosed()) {
@@ -312,11 +313,13 @@ public final class ReplayManager {
 			return;
 		}
 		if (ReplayExporter.isExporting()) {
+			ReplayMusicPlayer.stop();
 			return;
 		}
 		// Pause playback only on Pause Menu / Moment screens (or post-seek loading screen); keep running on replayed screens.
 		if (isMenuPaused(client)) {
 			active.resetWallClock();
+			ReplayMusicPlayer.stop();
 			return;
 		}
 		try {
@@ -335,6 +338,8 @@ public final class ReplayManager {
 				skipCutGapIfPlaying(client);
 			}
 			applyVisualAndCameraState(client, active.currentTimeMs());
+			boolean shouldPlayMusic = !active.isPaused() && !active.ended() && !isSeeking();
+			ReplayMusicPlayer.sync(activeProject, musicTimelineMs(), active.speed(), shouldPlayMusic);
 			if (active.ended() && !endAnnounced) {
 				boolean moreSegments = hasSegments
 						&& activeSegmentIndex + 1 < activeProject.exportSegments(active.durationMs()).size();
@@ -751,12 +756,33 @@ public final class ReplayManager {
 		}
 	}
 
+	private static double musicTimelineMs() {
+		if (active == null) {
+			return 0.0;
+		}
+		if (activeProject != null && activeProject.clipSegments != null && !activeProject.clipSegments.isEmpty()) {
+			List<ReplayProject.ClipSegment> segs = activeProject.exportSegments(active.clipEndMs());
+			if (!segs.isEmpty()) {
+				int idx = Math.max(0, Math.min(segs.size() - 1, activeSegmentIndex));
+				double cursor = 0.0;
+				for (int i = 0; i < idx; i++) {
+					cursor += segs.get(i).outputDurationMs();
+				}
+				ReplayProject.ClipSegment cur = segs.get(idx);
+				double clamped = Math.max(cur.startMs(), Math.min(cur.endMs(), active.currentTimeMs()));
+				return cursor + (clamped - cur.startMs()) / cur.speed();
+			}
+		}
+		return Math.max(0.0, active.currentTimeMs() - active.clipOriginMs());
+	}
+
 	public static void stopPlayback(MinecraftClient client) {
 		stop(client, false);
 	}
 
 	public static void stop(MinecraftClient client, boolean announce) {
 		ReplayPlayback playback = active;
+		ReplayMusicPlayer.stop();
 		clearTransientVisualsAndAudio(client);
 		active = null;
 		activeFile = null;

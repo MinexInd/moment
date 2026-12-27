@@ -798,7 +798,14 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 			long off = proj.audioTrack() == null ? 0L : proj.audioTrack().offsetMs();
 			proj.setAudioTrack(new ReplayProject.AudioTrack(normalized, vol, off));
 			proj.save();
-			MomentHud.pushToast("Music Track Added", safeFileName(normalized), 0xFF3B82F6);
+			ReplayMusicPlayer.resetErrorState();
+			if (!ReplayMusicPlayer.isWavFile(normalized)
+					&& net.minex.moment.client.export.FfmpegManager.locate() == null) {
+				MomentHud.pushToast("Music Added (No Preview)",
+						"Install FFmpeg to preview " + safeFileName(normalized), 0xFFF59E0B);
+			} else {
+				MomentHud.pushToast("Music Track Added", safeFileName(normalized), 0xFF3B82F6);
+			}
 		} catch (Exception e) {
 			MomentHud.pushToast("Invalid Music Path", safeFileName(path), 0xFFEF4444);
 		}
