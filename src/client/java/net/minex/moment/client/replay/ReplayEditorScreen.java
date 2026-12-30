@@ -18,6 +18,8 @@ import net.minecraft.text.Text;
 import net.minecraft.util.Util;
 import net.minex.moment.client.MomentClient;
 import net.minex.moment.client.MomentHud;
+import net.minex.moment.client.export.EncoderProber;
+import net.minex.moment.client.export.ExportSettings;
 import net.minex.moment.client.export.ExportSettingsScreen;
 import net.minex.moment.client.imgui.ImGuiBackend;
 import net.minex.moment.client.imgui.ImGuiScreen;
@@ -46,6 +48,7 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		CLIP_TRIM_LEFT,
 		CLIP_TRIM_RIGHT,
 		CLIP_MOVE,
+		CAMERA_KEYFRAME,
 		ENV_KEYFRAME,
 		AUDIO_OFFSET,
 		VIEWPORT_LOOK
@@ -68,6 +71,7 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 	private volatile boolean musicDialogOpen;
 
 	private DragTarget dragTarget = DragTarget.NONE;
+	private int selectedCamKf = -1;
 	private int selectedEnvKf = -1;
 	private RenderProfile.Keyframe draggedEnvKf;
 	private volatile boolean pickerLoading;
@@ -135,6 +139,7 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		ReplayProject project = ReplayManager.activeProject();
 		syncFxFields(project);
 		syncProfileOverrides();
+		EnvironmentOverride.setAspectGuide(ExportSettings.loadSaved().aspectCrop());
 		if (project != null && project.audioTrack() != null) {
 			musicPathBuf.set(project.audioTrack().filePath());
 		} else {
@@ -179,22 +184,13 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		vpX2 = (cleanPreview || !inspectorOpen) ? displayW : Math.max(0.0f, displayW - inspectorWidth);
 		vpY2 = cleanPreview ? displayH : Math.max(vpY1, displayH - timelineHeight);
 
-		if (EnvironmentOverride.ruleOfThirds() && vpX2 - vpX1 > 60.0f && vpY2 - vpY1 > 60.0f) {
-			ImDrawList bg = ImGui.getBackgroundDrawList();
-			int lineCol = ImGuiTheme.abgr(0x38FFFFFF);
-			float w = vpX2 - vpX1;
-			float h = vpY2 - vpY1;
-			bg.addLine(vpX1 + w / 3.0f, vpY1, vpX1 + w / 3.0f, vpY2, lineCol, 1.0f);
-			bg.addLine(vpX1 + (w * 2.0f) / 3.0f, vpY1, vpX1 + (w * 2.0f) / 3.0f, vpY2, lineCol, 1.0f);
-			bg.addLine(vpX1, vpY1 + h / 3.0f, vpX2, vpY1 + h / 3.0f, lineCol, 1.0f);
-			bg.addLine(vpX1, vpY1 + (h * 2.0f) / 3.0f, vpX2, vpY1 + (h * 2.0f) / 3.0f, lineCol, 1.0f);
-		}
-
 		if (cleanPreview) {
 			overlayActive = false;
 			EditorTopBar.drawCleanPreviewBadge(displayW);
 			return;
 		}
+
+		drawViewportGuides(vpX1, vpY1, vpX2, vpY2);
 
 		// Focus ring around the open 3D viewport cutout.
 		int vpBorder = dragTarget == DragTarget.VIEWPORT_LOOK
@@ -993,6 +989,91 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		ImGuiBackend.runAfterFrame(() -> saveAndRefreshProfile(p));
 	}
 
+	void addCameraKeyframe() {
+		ReplayPlayback pb = ReplayManager.active();
+		ReplayProject proj = ReplayManager.activeProject();
+		if (pb == null || proj == null) return;
+		if (this.client != null && !ReplayCameraController.isFreecam()) {
+			ReplayCameraController.setMode(this.client, CameraMode.FREECAM);
+			ReplayCameraController.ensureFreecamSpawned(this.client);
+		}
+		pushUndoSnapshot();
+		CameraPath.Easing easing = CameraPath.Easing.SMOOTH;
+		List<CameraPath.CameraKeyframe> sorted = proj.sortedCameraKeyframes();
+		if (selectedCamKf >= 0 && selectedCamKf < sorted.size()) {
+			easing = sorted.get(selectedCamKf).easing();
+		}
+		CameraPath.CameraKeyframe kf = new CameraPath.CameraKeyframe(
+				pb.clockMs(),
+				ReplayCameraController.x(),
+				ReplayCameraController.y(),
+				ReplayCameraController.z(),
+				ReplayCameraController.yaw(),
+				ReplayCameraController.pitch(),
+				ReplayCameraController.roll(),
+				ReplayCameraController.fovOverride(),
+				easing);
+		int idx = proj.putCameraKeyframe(kf);
+		setSelectedCamKf(idx);
+		selectedEnvKf = -1;
+		proj.save();
+	}
+
+	void updateSelectedCameraKeyframePose() {
+		ReplayProject proj = ReplayManager.activeProject();
+		if (proj == null) return;
+		List<CameraPath.CameraKeyframe> sorted = proj.sortedCameraKeyframes();
+		if (selectedCamKf < 0 || selectedCamKf >= sorted.size()) return;
+		pushUndoSnapshot();
+		CameraPath.CameraKeyframe cur = sorted.get(selectedCamKf);
+		CameraPath.CameraKeyframe updated = new CameraPath.CameraKeyframe(
+				cur.atMs(),
+				ReplayCameraController.x(),
+				ReplayCameraController.y(),
+				ReplayCameraController.z(),
+				ReplayCameraController.yaw(),
+				ReplayCameraController.pitch(),
+				ReplayCameraController.roll(),
+				ReplayCameraController.fovOverride(),
+				cur.easing());
+		setSelectedCamKf(proj.putCameraKeyframe(updated));
+		proj.save();
+	}
+
+	void setSelectedCameraKeyframeEasing(CameraPath.Easing easing) {
+		ReplayProject proj = ReplayManager.activeProject();
+		if (proj == null || easing == null) return;
+		List<CameraPath.CameraKeyframe> sorted = proj.sortedCameraKeyframes();
+		if (selectedCamKf < 0 || selectedCamKf >= sorted.size()) return;
+		pushUndoSnapshot();
+		CameraPath.CameraKeyframe updated = sorted.get(selectedCamKf).withEasing(easing);
+		setSelectedCamKf(proj.putCameraKeyframe(updated));
+		proj.save();
+	}
+
+	void setSelectedCameraKeyframeFov(float fov) {
+		ReplayProject proj = ReplayManager.activeProject();
+		if (proj == null) return;
+		List<CameraPath.CameraKeyframe> sorted = proj.sortedCameraKeyframes();
+		if (selectedCamKf < 0 || selectedCamKf >= sorted.size()) return;
+		CameraPath.CameraKeyframe updated = sorted.get(selectedCamKf).withFov(fov);
+		setSelectedCamKf(proj.putCameraKeyframe(updated));
+		proj.save();
+	}
+
+	void deleteSelectedCameraKeyframe() {
+		ReplayProject proj = ReplayManager.activeProject();
+		if (proj == null || selectedCamKf < 0) return;
+		pushUndoSnapshot();
+		if (proj.removeCameraKeyframeAt(selectedCamKf)) {
+			int remaining = proj.sortedCameraKeyframes().size();
+			setSelectedCamKf(Math.min(selectedCamKf, remaining - 1));
+			proj.save();
+		} else if (!undoStack.isEmpty()) {
+			undoStack.pop();
+		}
+	}
+
 	void addEnvKeyframe() {
 		ReplayPlayback pb = ReplayManager.active();
 		if (pb == null) return;
@@ -1064,6 +1145,10 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 	void deleteSelectedItem() {
 		ReplayPlayback playback = ReplayManager.active();
 		ReplayProject project = ReplayManager.activeProject();
+		if (selectedCamKf >= 0 && project != null) {
+			deleteSelectedCameraKeyframe();
+			return;
+		}
 		if (selectedEnvKf >= 0) {
 			RenderProfile profile = ReplayManager.activeProfile();
 			if (profile != null && profile.keyframes != null) {
@@ -1163,6 +1248,31 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		dragStartMouseTimeMs = mouseTimeMs;
 	}
 
+	int selectedCamKf() { return selectedCamKf; }
+
+	void setSelectedCamKf(int idx) {
+		selectedCamKf = idx;
+		CameraPathRenderer.setSelectedIndex(idx);
+	}
+
+	void beginCamKfDrag(int kfIdx) {
+		pushUndoSnapshot();
+		setSelectedCamKf(kfIdx);
+		selectedEnvKf = -1;
+		dragTarget = DragTarget.CAMERA_KEYFRAME;
+	}
+
+	void moveSelectedCamKfTo(ReplayProject project, long absTargetMs) {
+		if (project == null || selectedCamKf < 0) return;
+		List<CameraPath.CameraKeyframe> sorted = project.sortedCameraKeyframes();
+		if (selectedCamKf >= sorted.size()) return;
+		CameraPath.CameraKeyframe updated = sorted.get(selectedCamKf).withTime(absTargetMs);
+		List<CameraPath.CameraKeyframe> next = new java.util.ArrayList<>(sorted);
+		next.set(selectedCamKf, updated);
+		project.cameraKeyframes = new java.util.ArrayList<>(CameraPath.sort(next));
+		setSelectedCamKf(project.cameraKeyframes.indexOf(updated));
+	}
+
 	RenderProfile.Keyframe draggedEnvKf() { return draggedEnvKf; }
 
 	void beginEnvKfDrag(int kfIdx, RenderProfile.Keyframe kf) {
@@ -1217,8 +1327,9 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 			if (profile != null) {
 				saveAndRefreshProfile(profile);
 			}
-		} else if ((dragTarget == DragTarget.CLIP_TRIM_LEFT || dragTarget == DragTarget.CLIP_TRIM_RIGHT
-				|| dragTarget == DragTarget.CLIP_MOVE || dragTarget == DragTarget.AUDIO_OFFSET) && project != null) {
+		} else if ((dragTarget == DragTarget.CAMERA_KEYFRAME || dragTarget == DragTarget.CLIP_TRIM_LEFT
+				|| dragTarget == DragTarget.CLIP_TRIM_RIGHT || dragTarget == DragTarget.CLIP_MOVE
+				|| dragTarget == DragTarget.AUDIO_OFFSET) && project != null) {
 			project.save();
 		}
 		draggedEnvKf = null;
@@ -1378,6 +1489,51 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		if (raw == null || raw.isBlank()) return "Recorded";
 		String lower = raw.toLowerCase(Locale.ROOT);
 		return Character.toUpperCase(lower.charAt(0)) + lower.substring(1);
+	}
+
+	private static void drawViewportGuides(float x1, float y1, float x2, float y2) {
+		float vpW = x2 - x1;
+		float vpH = y2 - y1;
+		if (vpW <= 60.0f || vpH <= 60.0f) {
+			return;
+		}
+		ImDrawList bg = ImGui.getBackgroundDrawList();
+		float gx1 = x1;
+		float gy1 = y1;
+		float gx2 = x2;
+		float gy2 = y2;
+		double targetRatio = EncoderProber.aspectRatioFor(EnvironmentOverride.aspectGuide());
+		if (targetRatio > 0.0) {
+			double vpRatio = vpW / vpH;
+			if (vpRatio > targetRatio) {
+				float boxW = (float) (vpH * targetRatio);
+				gx1 = x1 + (vpW - boxW) * 0.5f;
+				gx2 = gx1 + boxW;
+			} else {
+				float boxH = (float) (vpW / targetRatio);
+				gy1 = y1 + (vpH - boxH) * 0.5f;
+				gy2 = gy1 + boxH;
+			}
+			int maskCol = ImGuiTheme.abgr(0x7A000000);
+			if (gx1 > x1 + 0.5f) {
+				bg.addRectFilled(x1, y1, gx1, y2, maskCol);
+				bg.addRectFilled(gx2, y1, x2, y2, maskCol);
+			}
+			if (gy1 > y1 + 0.5f) {
+				bg.addRectFilled(x1, y1, x2, gy1, maskCol);
+				bg.addRectFilled(x1, gy2, x2, y2, maskCol);
+			}
+			bg.addRect(gx1, gy1, gx2, gy2, ImGuiTheme.abgr(0x90FFFFFF), 0.0f, 0, 1.0f);
+		}
+		if (EnvironmentOverride.ruleOfThirds()) {
+			int lineCol = ImGuiTheme.abgr(0x38FFFFFF);
+			float gw = gx2 - gx1;
+			float gh = gy2 - gy1;
+			bg.addLine(gx1 + gw / 3.0f, gy1, gx1 + gw / 3.0f, gy2, lineCol, 1.0f);
+			bg.addLine(gx1 + (gw * 2.0f) / 3.0f, gy1, gx1 + (gw * 2.0f) / 3.0f, gy2, lineCol, 1.0f);
+			bg.addLine(gx1, gy1 + gh / 3.0f, gx2, gy1 + gh / 3.0f, lineCol, 1.0f);
+			bg.addLine(gx1, gy1 + (gh * 2.0f) / 3.0f, gx2, gy1 + (gh * 2.0f) / 3.0f, lineCol, 1.0f);
+		}
 	}
 
 	static String formatMinecraftTime(long ticks) {

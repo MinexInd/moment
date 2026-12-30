@@ -20,6 +20,7 @@ public final class EnvironmentOverride {
 	private static volatile boolean showBossBar = true;
 	private static volatile boolean showScoreboard = true;
 	private static volatile boolean ruleOfThirds = false;
+	private static volatile String aspectGuide = "original";
 	private static volatile ReplayProject.VisualEffects effects = ReplayProject.VisualEffects.DEFAULT;
 
 	private EnvironmentOverride() {
@@ -66,6 +67,7 @@ public final class EnvironmentOverride {
 		showBossBar = true;
 		showScoreboard = true;
 		ruleOfThirds = false;
+		aspectGuide = "original";
 		effects = ReplayProject.VisualEffects.DEFAULT;
 	}
 
@@ -88,6 +90,10 @@ public final class EnvironmentOverride {
 	public static void setShowScoreboard(boolean v) { showScoreboard = v; }
 	public static boolean ruleOfThirds() { return ruleOfThirds; }
 	public static void setRuleOfThirds(boolean v) { ruleOfThirds = v; }
+	public static String aspectGuide() { return aspectGuide; }
+	public static void setAspectGuide(String v) {
+		aspectGuide = net.minex.moment.client.export.ExportSettings.normalizeAspectCrop(v);
+	}
 
 	public static Long timeOfDay() {
 		return timeOfDay;

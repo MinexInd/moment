@@ -704,6 +704,7 @@ public final class ReplayManager {
 		}
 		ReplayProject.VisualEffects fx = activeProject != null ? activeProject.effects() : ReplayProject.VisualEffects.DEFAULT;
 		EnvironmentOverride.setEffects(fx);
+		ReplayCameraController.applyPathAt(tMs);
 		ReplayCameraController.applyShakeAt(tMs, fx.cameraShake());
 	}
 

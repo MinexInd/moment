@@ -10,6 +10,7 @@ import imgui.type.ImBoolean;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.CloudRenderMode;
 import net.minecraft.particle.ParticlesMode;
+import net.minex.moment.client.export.ExportSettings;
 import net.minex.moment.client.imgui.ImGuiBackend;
 import net.minex.moment.client.imgui.ImGuiIcons;
 import net.minex.moment.client.imgui.ImGuiTheme;
@@ -21,12 +22,15 @@ final class EditorInspectorPanel {
 	static final float DEFAULT_WIDTH = 296.0f;
 	private static final String[] TABS = {"Scene", "Camera"};
 	private static final String[] WEATHER_OPTIONS = {"RECORDED", "CLEAR", "RAIN", "THUNDER"};
+	private static final String[] GUIDE_VALUES = {"original", "16:9", "9:16", "1:1", "4:3"};
+	private static final String[] GUIDE_LABELS = {"Off", "16:9", "9:16", "1:1", "4:3"};
 
 	private static final ImBoolean OPEN_OVERLAYS = new ImBoolean(true);
 	private static final ImBoolean OPEN_WORLD = new ImBoolean(true);
 	private static final ImBoolean OPEN_ENV = new ImBoolean(true);
 	private static final ImBoolean OPEN_AUDIO = new ImBoolean(false);
 	private static final ImBoolean OPEN_PERSP = new ImBoolean(true);
+	private static final ImBoolean OPEN_CAM_PATH = new ImBoolean(true);
 	private static final ImBoolean OPEN_FLY = new ImBoolean(true);
 	private static final ImBoolean OPEN_CUTS = new ImBoolean(true);
 
@@ -156,6 +160,26 @@ final class EditorInspectorPanel {
 					project.save();
 				}
 				EnvironmentOverride.setRuleOfThirds(!thirds);
+			}
+			String curGuide = EnvironmentOverride.aspectGuide();
+			int guideIdx = 0;
+			for (int i = 0; i < GUIDE_VALUES.length; i++) {
+				if (GUIDE_VALUES[i].equals(curGuide)) {
+					guideIdx = i;
+					break;
+				}
+			}
+			float guideW = ImGui.getContentRegionAvailX();
+			if (ImGuiTheme.beginModernCombo("##ov_guide", "Frame Guide: " + GUIDE_LABELS[guideIdx], guideW)) {
+				for (int i = 0; i < GUIDE_VALUES.length; i++) {
+					if (ImGui.selectable(GUIDE_LABELS[i], i == guideIdx)) {
+						EnvironmentOverride.setAspectGuide(GUIDE_VALUES[i]);
+						ExportSettings saved = ExportSettings.loadSaved();
+						saved.setAspectCrop(GUIDE_VALUES[i]);
+						saved.save();
+					}
+				}
+				ImGuiTheme.endModernCombo();
 			}
 			ImGui.unindent(4.0f);
 		}
@@ -422,6 +446,67 @@ final class EditorInspectorPanel {
 			}
 			if (ImGuiTheme.chromeButton("##c_fly", "camera", "Fly Mode (Hide UI)", w, 28.0f, ImGuiTheme.ButtonKind.PRIMARY)) {
 				editor.enterFlyMode();
+			}
+			ImGui.unindent(4.0f);
+		}
+
+		ImGui.spacing();
+		ImGui.separator();
+		ImGui.spacing();
+
+		if (ImGuiTheme.collapsibleSection("##sec_cam_path", "Camera Path", OPEN_CAM_PATH)) {
+			ImGui.indent(4.0f);
+			float w = ImGui.getContentRegionAvailX();
+			ReplayProject project = ReplayManager.activeProject();
+			if (project != null) {
+				if (ImGuiTheme.chromeButton("##cp_add", "plus", "Add Keyframe", w, 27.0f, ImGuiTheme.ButtonKind.SUBTLE)) {
+					editor.addCameraKeyframe();
+				}
+				boolean follow = project.useCameraPath();
+				if (ImGuiTheme.customCheckbox("##cp_follow", "Follow Path", follow) != follow) {
+					project.setUseCameraPath(!follow);
+					project.save();
+				}
+				boolean show3d = project.showCameraPath();
+				if (ImGuiTheme.customCheckbox("##cp_show3d", "Show 3D Path", show3d) != show3d) {
+					project.setShowCameraPath(!show3d);
+					project.save();
+				}
+				List<CameraPath.CameraKeyframe> camKfs = project.sortedCameraKeyframes();
+				int selIdx = editor.selectedCamKf();
+				if (selIdx >= 0 && selIdx < camKfs.size()) {
+					CameraPath.CameraKeyframe kf = camKfs.get(selIdx);
+					CameraPath.Easing[] easings = CameraPath.Easing.values();
+					if (ImGuiTheme.beginPropertyTable("##cp_props")) {
+						ImGuiTheme.propertyRowLabel("Easing");
+						if (ImGuiTheme.beginModernCombo("##cp_ease", kf.easing().name(), -1.0f)) {
+							for (CameraPath.Easing e : easings) {
+								if (ImGui.selectable(e.name(), e == kf.easing())) {
+									editor.setSelectedCameraKeyframeEasing(e);
+								}
+							}
+							ImGuiTheme.endModernCombo();
+						}
+						ImGuiTheme.propertyRowLabel("FOV");
+						float[] fov = {kf.fov() > 0.0f ? kf.fov() : 70.0f};
+						if (ImGuiTheme.thinSliderFloat("##cp_fov", fov, 20.0f, 150.0f, -1.0f)) {
+							editor.setSelectedCameraKeyframeFov(fov[0]);
+							ReplayCameraController.setFovOverride(fov[0]);
+						}
+						ImGuiTheme.tooltip(kf.fov() > 0.0f ? Math.round(kf.fov()) + " deg" : "Default");
+						ImGui.endTable();
+					}
+					float half = (w - 4.0f) * 0.5f;
+					if (ImGuiTheme.chromeButton("##cp_upd", null, "Update Pose", half, 26.0f, ImGuiTheme.ButtonKind.SUBTLE)) {
+						editor.updateSelectedCameraKeyframePose();
+					}
+					ImGui.sameLine(0.0f, 4.0f);
+					if (ImGuiTheme.chromeButton("##cp_del", "trash", "Delete", half, 26.0f, ImGuiTheme.ButtonKind.DANGER)) {
+						editor.deleteSelectedCameraKeyframe();
+					}
+				} else {
+					ImGui.textColored(ImGuiTheme.TEXT_MUTED, camKfs.size() + " keyframe(s)");
+				}
 			}
 			ImGui.unindent(4.0f);
 		}

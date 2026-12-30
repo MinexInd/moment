@@ -39,6 +39,8 @@ public final class ExportSettings {
 	private Boolean includeHud;
 	private Integer motionBlurSamples;
 	private Boolean previewRender;
+	private Integer targetSizeMb;
+	private String aspectCrop;
 	private transient ReplayProject project;
 
 	public ExportSettings() {
@@ -135,7 +137,7 @@ public final class ExportSettings {
 		this.container = normalizeContainer(container);
 		this.rateMode = rateMode == null ? RateMode.CRF : rateMode;
 		this.crf = Math.max(0, Math.min(51, crf));
-		this.bitrateKbps = Math.max(500, Math.min(250_000, bitrateKbps));
+		this.bitrateKbps = Math.max(300, Math.min(250_000, bitrateKbps));
 		this.inMs = Math.max(0L, inMs);
 		this.outMs = outMs < 0 ? -1L : outMs;
 		this.fastStart = fastStart;
@@ -183,6 +185,8 @@ public final class ExportSettings {
 				rateMode, crf, bitrateKbps, inMs, outMs, false, fastStart, fragmentedPreview,
 				hud, motionBlurSamples(), previewRender()
 		);
+		copy.targetSizeMb = targetSizeMb();
+		copy.aspectCrop = aspectCrop();
 		copy.project = this.project;
 		return copy;
 	}
@@ -198,6 +202,8 @@ public final class ExportSettings {
 				rateMode, crf, bitrateKbps, newInMs, newOutMs, false, fastStart, fragmentedPreview,
 				hud, motionBlurSamples(), previewRender()
 		);
+		copy.targetSizeMb = targetSizeMb();
+		copy.aspectCrop = aspectCrop();
 		copy.project = this.project;
 		return copy;
 	}
@@ -336,7 +342,7 @@ public final class ExportSettings {
 	}
 
 	public void setBitrateKbps(int bitrateKbps) {
-		this.bitrateKbps = Math.max(500, Math.min(250_000, bitrateKbps));
+		this.bitrateKbps = Math.max(300, Math.min(250_000, bitrateKbps));
 	}
 
 	public long inMs() {
@@ -385,5 +391,46 @@ public final class ExportSettings {
 
 	public void setPreviewRender(boolean previewRender) {
 		this.previewRender = previewRender;
+	}
+
+	public int targetSizeMb() {
+		return targetSizeMb == null ? 0 : Math.max(0, Math.min(2000, targetSizeMb));
+	}
+
+	public void setTargetSizeMb(int mb) {
+		this.targetSizeMb = Math.max(0, Math.min(2000, mb));
+	}
+
+	public String aspectCrop() {
+		return normalizeAspectCrop(aspectCrop);
+	}
+
+	public void setAspectCrop(String crop) {
+		this.aspectCrop = normalizeAspectCrop(crop);
+	}
+
+	public static String normalizeAspectCrop(String raw) {
+		if (raw == null || raw.isBlank()) {
+			return "original";
+		}
+		return switch (raw.trim().toLowerCase(Locale.ROOT)) {
+			case "16:9", "9:16", "1:1", "4:3" -> raw.trim().toLowerCase(Locale.ROOT);
+			default -> "original";
+		};
+	}
+
+	/**
+	 * Computes a target video bitrate (kbps) that fits inside {@code targetSizeMb} with a
+	 * 6% safety margin for container overhead and keyframe spikes. Returns -1 when disabled.
+	 */
+	public static int computeTargetVideoBitrateKbps(int targetSizeMb, long durationMs, int audioBitrateKbps) {
+		if (targetSizeMb <= 0 || durationMs <= 0L) {
+			return -1;
+		}
+		double seconds = Math.max(0.5, durationMs / 1000.0);
+		double usableBits = targetSizeMb * 1024.0 * 1024.0 * 8.0 * 0.94;
+		double totalKbps = (usableBits / seconds) / 1000.0;
+		double videoKbps = totalKbps - Math.max(0, audioBitrateKbps);
+		return (int) Math.max(300L, Math.min(100_000L, Math.round(videoKbps)));
 	}
 }

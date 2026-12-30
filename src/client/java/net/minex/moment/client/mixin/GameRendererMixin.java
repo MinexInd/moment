@@ -64,6 +64,7 @@ public class GameRendererMixin {
 		}
 		ReplayPlayerController.applyAt(client, playback, smoothMs);
 		ReplayGuiController.applyAt(client, playback, smoothMs);
+		ReplayCameraController.applyPathAt(smoothMs);
 	}
 
 	@Inject(method = "getFov(Lnet/minecraft/client/render/Camera;FZ)F", at = @At("RETURN"), cancellable = true)

@@ -167,14 +167,30 @@ public final class ReplayExporter {
 		this.pauseOnLostFocusWasEnabled = client.options.pauseOnLostFocus;
 
 		Files.createDirectories(output.getParent());
+		ExportSettings encodeSettings = settings;
+		if (settings.targetSizeMb() > 0 && !this.segments.isEmpty()) {
+			long totalOutMs = 0L;
+			for (ReplayProject.ClipSegment seg : this.segments) {
+				totalOutMs += seg.outputDurationMs();
+			}
+			int audioKbps = (this.gameAudioVolume > 0.01f || this.audioTrack != null) ? 192 : 0;
+			int computedKbps = ExportSettings.computeTargetVideoBitrateKbps(
+					settings.targetSizeMb(), totalOutMs, audioKbps);
+			if (computedKbps > 0) {
+				encodeSettings = settings.copy();
+				encodeSettings.setRateMode(ExportSettings.RateMode.VBR);
+				encodeSettings.setBitrateKbps(computedKbps);
+			}
+		}
 		// Pipe rawvideo without audio first; game audio + music are muxed with -c:v copy at finish
 		List<String> command = EncoderProber.buildCommand(
-				ffmpeg, videoOnlyOutput, sourceWidth, sourceHeight, settings, resolvedEncoder, true, effects, null);
-		LOGGER.info("starting offline export ({}, {}x{} -> {}x{} @ {} fps, {} segments, gameAudio={}): {}",
+				ffmpeg, videoOnlyOutput, sourceWidth, sourceHeight, encodeSettings, resolvedEncoder, true, effects, null);
+		LOGGER.info("starting offline export ({}, {}x{} -> {}x{} @ {} fps, aspect={}, targetMB={}, {} segments, gameAudio={}): {}",
 				resolvedEncoder, sourceWidth, sourceHeight,
-				settings.width() > 0 ? settings.width() : sourceWidth,
-				settings.height() > 0 ? settings.height() : sourceHeight,
-				settings.fps(), this.segments.size(), String.format(Locale.ROOT, "%.0f%%", gameAudioVolume * 100.0f),
+				encodeSettings.width() > 0 ? encodeSettings.width() : sourceWidth,
+				encodeSettings.height() > 0 ? encodeSettings.height() : sourceHeight,
+				encodeSettings.fps(), encodeSettings.aspectCrop(), encodeSettings.targetSizeMb(),
+				this.segments.size(), String.format(Locale.ROOT, "%.0f%%", gameAudioVolume * 100.0f),
 				output.getFileName());
 
 		this.process = new ProcessBuilder(command)

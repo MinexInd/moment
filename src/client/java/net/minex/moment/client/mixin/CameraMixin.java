@@ -43,7 +43,8 @@ public abstract class CameraMixin {
 		boolean detached = ReplayCameraController.isDetached();
 		if (detached) {
 			MinecraftClient client = MinecraftClient.getInstance();
-			if (ReplayCameraController.isFreecam()) {
+			if (ReplayCameraController.isFreecam() && !ReplayCameraController.isPathDrivingCamera()
+					&& !net.minex.moment.client.export.ReplayExporter.isExporting()) {
 				boolean allowMove = client.currentScreen == null || ReplayEditorScreen.allowsFreecamInput(client.currentScreen);
 				ReplayCameraController.updateFreecam(client, allowMove);
 			}

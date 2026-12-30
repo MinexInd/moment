@@ -18,7 +18,7 @@ import java.util.List;
 import java.util.Locale;
 
 final class EditorTimelinePanel {
-	static final float DEFAULT_HEIGHT = 164.0f;
+	static final float DEFAULT_HEIGHT = 178.0f;
 	private static final float TRANSPORT_H = 34.0f;
 	private static final float PAD_X = 10.0f;
 	private static final float HEADER_W = 56.0f;
@@ -125,10 +125,11 @@ final class EditorTimelinePanel {
 		ImGuiTheme.tooltip("Undo (Ctrl+Z)");
 
 		float wSplit = 66.0f;
-		float wClip = 62.0f;
-		float wKey = 58.0f;
-		float wDel = 84.0f;
-		float totalR = wSplit + wClip + wKey + wDel + 15.0f;
+		float wClip = 58.0f;
+		float wCam = 62.0f;
+		float wKey = 56.0f;
+		float wDel = 80.0f;
+		float totalR = wSplit + wClip + wCam + wKey + wDel + 20.0f;
 		float rx = displayW - PAD_X - totalR;
 		if (rx > ImGui.getItemRectMaxX() + 10.0f) {
 			ImGui.sameLine();
@@ -141,9 +142,15 @@ final class EditorTimelinePanel {
 				editor.openAddClipPicker();
 			}
 			ImGui.sameLine();
+			if (ImGuiTheme.chromeButton("##tl_cam", "plus", "Cam", wCam, bh, ImGuiTheme.ButtonKind.SUBTLE)) {
+				editor.addCameraKeyframe();
+			}
+			ImGuiTheme.tooltip("Add camera keyframe at current Free Cam pose");
+			ImGui.sameLine();
 			if (ImGuiTheme.chromeButton("##tl_env", "plus", "Key", wKey, bh, ImGuiTheme.ButtonKind.SUBTLE)) {
 				editor.addEnvKeyframe();
 			}
+			ImGuiTheme.tooltip("Add environment keyframe");
 			ImGui.sameLine();
 			if (ImGuiTheme.chromeButton("##tl_del", "trash", "Delete", wDel, bh, ImGuiTheme.ButtonKind.DANGER)) {
 				editor.deleteSelectedItem();
@@ -162,11 +169,12 @@ final class EditorTimelinePanel {
 		float cardX = PAD_X;
 		float cardY = dockTop + TRANSPORT_H + 5.0f;
 		float cardW = Math.max(160.0f, displayW - PAD_X * 2.0f);
-		float cardH = Math.max(96.0f, dockHeight - TRANSPORT_H - 11.0f);
-		float tracksAvail = Math.max(58.0f, cardH - RULER_H - 4.0f - LANE_GAP * 2.0f);
-		float v1H = Math.max(26.0f, (float) Math.floor(tracksAvail * 0.42f));
-		float envH = Math.max(16.0f, (float) Math.floor(tracksAvail * 0.25f));
-		float audH = Math.max(20.0f, tracksAvail - v1H - envH);
+		float cardH = Math.max(108.0f, dockHeight - TRANSPORT_H - 11.0f);
+		float tracksAvail = Math.max(70.0f, cardH - RULER_H - 4.0f - LANE_GAP * 3.0f);
+		float v1H = Math.max(24.0f, (float) Math.floor(tracksAvail * 0.34f));
+		float camH = Math.max(16.0f, (float) Math.floor(tracksAvail * 0.20f));
+		float envH = Math.max(16.0f, (float) Math.floor(tracksAvail * 0.18f));
+		float audH = Math.max(18.0f, tracksAvail - v1H - camH - envH);
 
 		float headerX = cardX + 2.0f;
 		float tlLeft = cardX + HEADER_W;
@@ -174,7 +182,8 @@ final class EditorTimelinePanel {
 		float tlW = Math.max(1.0f, tlRight - tlLeft);
 		float rulerY = cardY + 1.0f;
 		float v1Y = rulerY + RULER_H + 2.0f;
-		float envY = v1Y + v1H + LANE_GAP;
+		float camY = v1Y + v1H + LANE_GAP;
+		float envY = camY + camH + LANE_GAP;
 		float audY = envY + envH + LANE_GAP;
 		float tlBottom = audY + audH;
 
@@ -199,12 +208,14 @@ final class EditorTimelinePanel {
 				: "Track";
 		dl.addText(headerX + 7.0f, rulerY + (RULER_H - ImGui.getTextLineHeight()) * 0.5f, ImGuiTheme.TEXT_MUTED, zoomTxt);
 		dl.addText(headerX + 7.0f, v1Y + (v1H - ImGui.getTextLineHeight()) * 0.5f, ImGuiTheme.TEXT_DIM, "Video");
+		dl.addText(headerX + 7.0f, camY + (camH - ImGui.getTextLineHeight()) * 0.5f, ImGuiTheme.TEXT_MUTED, "Cam");
 		dl.addText(headerX + 7.0f, envY + (envH - ImGui.getTextLineHeight()) * 0.5f, ImGuiTheme.TEXT_MUTED, "Env");
 		dl.addText(headerX + 7.0f, audY + (audH - ImGui.getTextLineHeight()) * 0.5f, ImGuiTheme.TEXT_MUTED, "Audio");
 		ImGui.popFont();
 
 		dl.addLine(tlLeft, rulerY + RULER_H, tlRight, rulerY + RULER_H, ImGuiTheme.BORDER, 1.0f);
 		dl.addRectFilled(tlLeft, v1Y, tlRight, v1Y + v1H, ImGuiTheme.abgr(0xFF14161D));
+		dl.addRectFilled(tlLeft, camY, tlRight, camY + camH, ImGuiTheme.abgr(0xFF14161D));
 		dl.addRectFilled(tlLeft, envY, tlRight, envY + envH, ImGuiTheme.abgr(0xFF14161D));
 		dl.addRectFilled(tlLeft, audY, tlRight, audY + audH, ImGuiTheme.abgr(0xFF14161D));
 
@@ -279,6 +290,29 @@ final class EditorTimelinePanel {
 			}
 		}
 
+		if (project != null && project.cameraKeyframes != null && !project.cameraKeyframes.isEmpty()) {
+			List<CameraPath.CameraKeyframe> camKfs = project.sortedCameraKeyframes();
+			int camCol = ImGuiTheme.abgr(0xFF4CC9F0);
+			float cy = camY + camH * 0.5f;
+			float r = Math.min(5.5f, Math.max(4.0f, camH * 0.28f));
+			if (camKfs.size() >= 2) {
+				long firstRel = playback.clipRelativeMs(camKfs.getFirst().atMs());
+				long lastRel = playback.clipRelativeMs(camKfs.getLast().atMs());
+				float sx = timeToX(Math.max(spanStart, firstRel), spanStart, spanMs, tlLeft, tlW);
+				float ex = timeToX(Math.min(spanStart + spanMs, lastRel), spanStart, spanMs, tlLeft, tlW);
+				if (ex > sx) {
+					dl.addLine(sx, cy, ex, cy, ImGuiTheme.abgr(0x554CC9F0), 2.0f);
+				}
+			}
+			for (int i = 0; i < camKfs.size(); i++) {
+				long kfRel = playback.clipRelativeMs(camKfs.get(i).atMs());
+				if (kfRel < spanStart || kfRel > spanStart + spanMs) continue;
+				float cx = timeToX(kfRel, spanStart, spanMs, tlLeft, tlW);
+				int col = (i == editor.selectedCamKf()) ? ImGuiTheme.abgr(0xFFFFFFFF) : camCol;
+				dl.addQuadFilled(cx, cy - r, cx + r, cy, cx, cy + r, cx - r, cy, col);
+			}
+		}
+
 		RenderProfile profile = ReplayManager.activeProfile();
 		if (profile != null) {
 			List<RenderProfile.Keyframe> envKfs = profile.sortedKeyframes();
@@ -347,7 +381,7 @@ final class EditorTimelinePanel {
 
 		if (ImGui.isItemActivated()) {
 			handleMouseDown(editor, client, playback, project, layouts, mx, my,
-					spanStart, spanMs, timelineDur, tlLeft, tlW, v1Y, envY, audY, v1H, envH, audH,
+					spanStart, spanMs, timelineDur, tlLeft, tlW, v1Y, camY, envY, audY, v1H, camH, envH, audH,
 					ImGui.isMouseDoubleClicked(0));
 		}
 		if (active && editor.isTimelineDragging()) {
@@ -372,9 +406,11 @@ final class EditorTimelinePanel {
 			float tlLeft,
 			float tlW,
 			float v1Y,
+			float camY,
 			float envY,
 			float audY,
 			float v1H,
+			float camH,
 			float envH,
 			float audH,
 			boolean doubled) {
@@ -425,6 +461,35 @@ final class EditorTimelinePanel {
 			}
 		}
 
+		if (my >= camY && my <= camY + camH && project != null) {
+			List<CameraPath.CameraKeyframe> camKfs = project.sortedCameraKeyframes();
+			for (int i = 0; i < camKfs.size(); i++) {
+				long kfRel = playback.clipRelativeMs(camKfs.get(i).atMs());
+				if (kfRel < spanStart || kfRel > spanStart + spanMs) continue;
+				float cx = timeToX(kfRel, spanStart, spanMs, tlLeft, tlW);
+				if (Math.abs(mx - cx) <= 8.0f) {
+					CameraPath.CameraKeyframe kf = camKfs.get(i);
+					editor.beginCamKfDrag(i);
+					long target = kf.atMs();
+					ImGuiBackend.runAfterFrame(() -> {
+						ReplayManager.seek(client, target);
+						ReplayCameraController.setMode(client, CameraMode.FREECAM);
+						ReplayCameraController.jumpToPose(kf.x(), kf.y(), kf.z(), kf.yaw(), kf.pitch(), kf.roll(), kf.fov());
+					});
+					return;
+				}
+			}
+			if (doubled) {
+				long relT = xToClipRelTime(mx, spanStart, spanMs, timelineDur, tlLeft, tlW);
+				long target = playback.playbackMsFromClip(relT);
+				ImGuiBackend.runAfterFrame(() -> {
+					ReplayManager.seek(client, target);
+					editor.addCameraKeyframe();
+				});
+				return;
+			}
+		}
+
 		if (my >= envY && my <= envY + envH) {
 			RenderProfile profile = ReplayManager.activeProfile();
 			if (profile != null) {
@@ -460,6 +525,7 @@ final class EditorTimelinePanel {
 			return;
 		}
 
+		editor.setSelectedCamKf(-1);
 		editor.setSelectedEnvKf(-1);
 		long rel = xToClipRelTime(mx, spanStart, spanMs, timelineDur, tlLeft, tlW);
 		editor.beginPlayheadScrub(client, playback, project, rel);
@@ -518,6 +584,12 @@ final class EditorTimelinePanel {
 					long desiredStart = Math.max(origin, editor.dragOrigStartMs() + (nowRel - editor.dragStartMouseTimeMs()));
 					long curStart = segs.get(idx).startMs();
 					project.shiftSegmentWindow(idx, desiredStart - curStart, clipEnd);
+				}
+			}
+			case CAMERA_KEYFRAME -> {
+				if (project != null) {
+					long absT = playback.playbackMsFromClip(nowRel);
+					editor.moveSelectedCamKfTo(project, Math.max(origin, Math.min(clipEnd, absT)));
 				}
 			}
 			case ENV_KEYFRAME -> {

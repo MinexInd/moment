@@ -13,6 +13,7 @@ import net.minecraft.util.Util;
 import net.minex.moment.client.imgui.ImGuiBackend;
 import net.minex.moment.client.imgui.ImGuiScreen;
 import net.minex.moment.client.imgui.ImGuiTheme;
+import net.minex.moment.client.replay.EnvironmentOverride;
 import net.minex.moment.client.replay.ReplayProject;
 
 import java.nio.file.Files;
@@ -36,6 +37,10 @@ public final class ExportSettingsScreen extends ImGuiScreen {
 	private static final String[] FPS_LABELS = {"30 fps", "60 fps", "120 fps", "144 fps", "240 fps", "360 fps"};
 	private static final int[] BLUR_OPTIONS = {1, 2, 4, 8};
 	private static final String[] BLUR_LABELS = {"Off (1x)", "2x Blend", "4x Blend", "8x Blend"};
+	private static final String[] ASPECT_VALUES = {"original", "16:9", "9:16", "1:1", "4:3"};
+	private static final String[] ASPECT_LABELS = {"Original", "16:9 Wide", "9:16 Shorts", "1:1 Square", "4:3 Classic"};
+	private static final int[] TARGET_SIZE_VALUES = {0, 10, 25, 50};
+	private static final String[] TARGET_SIZE_LABELS = {"Off", "10 MB (Discord)", "25 MB (Discord)", "50 MB (Discord)"};
 	private static final String[] SIMPLE_PRESETS = {
 			"youtube_1080p60",
 			"smooth_1080p60",
@@ -148,6 +153,7 @@ public final class ExportSettingsScreen extends ImGuiScreen {
 		settings.setFastStart(p.fastStart());
 		settings.setFragmentedPreview(p.fragmentedPreview());
 		settings.setMotionBlurSamples(p.motionBlurSamples());
+		settings.setTargetSizeMb(p.targetSizeMb());
 		settings.save();
 	}
 
@@ -189,6 +195,7 @@ public final class ExportSettingsScreen extends ImGuiScreen {
 			return;
 		}
 		settings.save();
+		EnvironmentOverride.setAspectGuide(settings.aspectCrop());
 		MinecraftClient mc = this.client;
 		ImGuiBackend.runAfterFrame(() -> {
 			Path out = ReplayExporter.start(mc, replayFile, settings);
@@ -216,6 +223,7 @@ public final class ExportSettingsScreen extends ImGuiScreen {
 	@Override
 	public void close() {
 		settings.save();
+		EnvironmentOverride.setAspectGuide(settings.aspectCrop());
 		if (this.client != null) {
 			this.client.setScreen(parent);
 		}
@@ -239,7 +247,7 @@ public final class ExportSettingsScreen extends ImGuiScreen {
 		}
 
 		float winW = Math.min(640.0f, Math.max(480.0f, dw - 64.0f));
-		float winH = showAdvanced ? Math.min(590.0f, dh - 48.0f) : Math.min(352.0f, dh - 48.0f);
+		float winH = showAdvanced ? Math.min(646.0f, dh - 48.0f) : Math.min(352.0f, dh - 48.0f);
 		ImGui.setNextWindowPos((dw - winW) * 0.5f, (dh - winH) * 0.5f, ImGuiCond.Always);
 		ImGui.setNextWindowSize(winW, winH, ImGuiCond.Always);
 
@@ -290,12 +298,19 @@ public final class ExportSettingsScreen extends ImGuiScreen {
 					String blur = settings.motionBlurSamples() > 1
 							? settings.motionBlurSamples() + "x (" + (settings.fps() * settings.motionBlurSamples()) + "fps)"
 							: "Off";
+					String extra = "";
+					if (!"original".equals(settings.aspectCrop())) {
+						extra += "  |  " + settings.aspectCrop();
+					}
+					if (settings.targetSizeMb() > 0) {
+						extra += "  |  <=" + settings.targetSizeMb() + " MB";
+					}
 					String ff = ffmpegStatus.installed() ? "Ready (" + ffmpegStatus.versionText() + ")" : "Not found";
 
 					ImGui.pushFont(ImGuiBackend.fontMonoSmall());
 					ImGui.setCursorPos(12.0f, 10.0f);
 					ImGui.textUnformatted(res + "  |  " + settings.fps() + " fps  |  "
-							+ settings.container().toUpperCase(Locale.ROOT) + "  |  " + settings.encoderId());
+							+ settings.container().toUpperCase(Locale.ROOT) + "  |  " + settings.encoderId() + extra);
 					ImGui.setCursorPosX(12.0f);
 					ImGui.textColored(ImGuiTheme.TEXT_DIM, "Motion Blur: " + blur + "  |  Length: "
 							+ ImGuiTheme.formatClock(effectiveDurationMs()));
@@ -450,13 +465,20 @@ public final class ExportSettingsScreen extends ImGuiScreen {
 			for (ExportSettings.RateMode m : ExportSettings.RateMode.values()) {
 				if (ImGui.selectable(m.name(), m == mode)) {
 					settings.setRateMode(m);
+					if (m == ExportSettings.RateMode.CRF) {
+						settings.setTargetSizeMb(0);
+					}
 					settings.setPresetId("custom");
 				}
 			}
 			ImGuiTheme.endModernCombo();
 		}
 
-		if (settings.rateMode() == ExportSettings.RateMode.CRF) {
+		if (settings.targetSizeMb() > 0) {
+			ImGui.beginDisabled(true);
+			ImGui.textColored(ImGuiTheme.TEXT_DIM, "Auto bitrate (<= " + settings.targetSizeMb() + " MB)");
+			ImGui.endDisabled();
+		} else if (settings.rateMode() == ExportSettings.RateMode.CRF) {
 			int[] crf = {settings.crf()};
 			if (ImGuiTheme.thinSliderInt("##crf", crf, 0, 35, colW)) {
 				settings.setCrf(crf[0]);
@@ -502,6 +524,44 @@ public final class ExportSettingsScreen extends ImGuiScreen {
 			ImGuiTheme.endModernCombo();
 		}
 		ImGuiTheme.tooltip("Sub-frame blending for smooth motion blur (2x/4x/8x renders extra frames per output frame)");
+
+		int aspectIdx = 0;
+		for (int i = 0; i < ASPECT_VALUES.length; i++) {
+			if (ASPECT_VALUES[i].equals(settings.aspectCrop())) {
+				aspectIdx = i;
+				break;
+			}
+		}
+		if (ImGuiTheme.beginModernCombo("##aspect", "Aspect: " + ASPECT_LABELS[aspectIdx], colW)) {
+			for (int i = 0; i < ASPECT_VALUES.length; i++) {
+				if (ImGui.selectable(ASPECT_LABELS[i], i == aspectIdx)) {
+					settings.setAspectCrop(ASPECT_VALUES[i]);
+					EnvironmentOverride.setAspectGuide(ASPECT_VALUES[i]);
+					settings.setPresetId("custom");
+				}
+			}
+			ImGuiTheme.endModernCombo();
+		}
+
+		int sizeIdx = 0;
+		for (int i = 0; i < TARGET_SIZE_VALUES.length; i++) {
+			if (TARGET_SIZE_VALUES[i] == settings.targetSizeMb()) {
+				sizeIdx = i;
+				break;
+			}
+		}
+		if (ImGuiTheme.beginModernCombo("##target_mb", "Target Size: " + TARGET_SIZE_LABELS[sizeIdx], colW)) {
+			for (int i = 0; i < TARGET_SIZE_VALUES.length; i++) {
+				if (ImGui.selectable(TARGET_SIZE_LABELS[i], i == sizeIdx)) {
+					settings.setTargetSizeMb(TARGET_SIZE_VALUES[i]);
+					if (TARGET_SIZE_VALUES[i] > 0) {
+						settings.setRateMode(ExportSettings.RateMode.VBR);
+					}
+					settings.setPresetId("custom");
+				}
+			}
+			ImGuiTheme.endModernCombo();
+		}
 
 		boolean mp4 = "mp4".equals(settings.container());
 		ImGui.beginDisabled(!mp4);
@@ -604,6 +664,9 @@ public final class ExportSettingsScreen extends ImGuiScreen {
 			case "youtube_1440p60" -> "1440p60";
 			case "high_fps_1080p240" -> "1080p240";
 			case "youtube_4k60" -> "4K60";
+			case "discord_10mb" -> "Discord 10MB";
+			case "discord_25mb" -> "Discord 25MB";
+			case "discord_50mb" -> "Discord 50MB";
 			case "fast_preview" -> "Fast Preview";
 			default -> id;
 		};

@@ -22,6 +22,7 @@ public final class MomentSettingsScreen extends ImGuiScreen {
 
 	private final Screen parent;
 	private boolean autoRecord;
+	private boolean keepAcrossServers;
 	private boolean shadowMode;
 	private int shadowDurationSec;
 	private MomentClient.HudPosition hudPosition;
@@ -32,6 +33,7 @@ public final class MomentSettingsScreen extends ImGuiScreen {
 		this.parent = parent;
 		MomentClient.MomentSettings current = MomentClient.settings();
 		this.autoRecord = current.autoRecord();
+		this.keepAcrossServers = current.keepRecordingAcrossServers();
 		this.shadowMode = current.shadowMode();
 		this.shadowDurationSec = current.shadowDurationSec();
 		this.hudPosition = current.hudPosition();
@@ -39,7 +41,7 @@ public final class MomentSettingsScreen extends ImGuiScreen {
 
 	private void save() {
 		MomentClient.updateSettings(new MomentClient.MomentSettings(
-				autoRecord, shadowMode, shadowDurationSec, hudPosition));
+				autoRecord, shadowMode, shadowDurationSec, hudPosition, keepAcrossServers));
 	}
 
 	@Override
@@ -58,7 +60,7 @@ public final class MomentSettingsScreen extends ImGuiScreen {
 		bg.addRectFilled(0, 0, dw, dh, ImGuiTheme.SCRIM);
 
 		float winW = Math.min(640.0f, Math.max(480.0f, dw - 64.0f));
-		float winH = Math.min(430.0f, Math.max(320.0f, dh - 64.0f));
+		float winH = Math.min(480.0f, Math.max(360.0f, dh - 64.0f));
 		ImGui.setNextWindowPos((dw - winW) * 0.5f, (dh - winH) * 0.5f, ImGuiCond.Always);
 		ImGui.setNextWindowSize(winW, winH, ImGuiCond.Always);
 
@@ -121,6 +123,14 @@ public final class MomentSettingsScreen extends ImGuiScreen {
 			save();
 		}
 		ImGui.textColored(ImGuiTheme.TEXT_MUTED, "Starts capturing in the background so you never miss a moment.");
+		ImGui.spacing();
+
+		boolean nextKeep = ImGuiTheme.toggleSwitch("##keep_across_servers", "Keep recording across server hops", keepAcrossServers);
+		if (nextKeep != keepAcrossServers) {
+			keepAcrossServers = nextKeep;
+			save();
+		}
+		ImGui.textColored(ImGuiTheme.TEXT_MUTED, "Links consecutive worlds and servers into one project timeline.");
 		ImGui.spacing();
 
 		boolean nextShadow = ImGuiTheme.toggleSwitch("##shadow_mode", "Instant Clip / Shadow buffer", shadowMode);

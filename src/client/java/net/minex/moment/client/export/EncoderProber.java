@@ -228,6 +228,47 @@ public final class EncoderProber {
 		return buildVideoFilter(sourceW, sourceH, targetW, targetH, flipVertical, null);
 	}
 
+	public static double aspectRatioFor(String aspectCrop) {
+		String norm = ExportSettings.normalizeAspectCrop(aspectCrop);
+		return switch (norm) {
+			case "16:9" -> 16.0 / 9.0;
+			case "9:16" -> 9.0 / 16.0;
+			case "1:1" -> 1.0;
+			case "4:3" -> 4.0 / 3.0;
+			default -> -1.0;
+		};
+	}
+
+	public static int[] computeCropDimensions(int sourceW, int sourceH, String aspectCrop) {
+		double ratio = aspectRatioFor(aspectCrop);
+		if (ratio <= 0.0 || sourceW <= 0 || sourceH <= 0) {
+			return new int[]{Math.max(2, (sourceW / 2) * 2), Math.max(2, (sourceH / 2) * 2)};
+		}
+		double srcRatio = (double) sourceW / (double) sourceH;
+		int cropW;
+		int cropH;
+		if (srcRatio > ratio) {
+			cropH = Math.max(2, (sourceH / 2) * 2);
+			cropW = Math.min(sourceW, Math.max(2, ((int) Math.round(cropH * ratio) / 2) * 2));
+		} else {
+			cropW = Math.max(2, (sourceW / 2) * 2);
+			cropH = Math.min(sourceH, Math.max(2, ((int) Math.round(cropW / ratio) / 2) * 2));
+		}
+		return new int[]{cropW, cropH};
+	}
+
+	public static String buildCropFilter(int sourceW, int sourceH, String aspectCrop) {
+		String norm = ExportSettings.normalizeAspectCrop(aspectCrop);
+		if ("original".equals(norm)) {
+			return "";
+		}
+		int[] dims = computeCropDimensions(sourceW, sourceH, norm);
+		if (Math.abs(dims[0] - sourceW) <= 2 && Math.abs(dims[1] - sourceH) <= 2) {
+			return "";
+		}
+		return "crop=" + dims[0] + ":" + dims[1];
+	}
+
 	public static String buildVideoFilter(
 			int sourceW,
 			int sourceH,
@@ -236,10 +277,41 @@ public final class EncoderProber {
 			boolean flipVertical,
 			ReplayProject.VisualEffects effects
 	) {
+		return buildVideoFilter(sourceW, sourceH, targetW, targetH, flipVertical, effects, "original");
+	}
+
+	public static String buildVideoFilter(
+			int sourceW,
+			int sourceH,
+			int targetW,
+			int targetH,
+			boolean flipVertical,
+			ReplayProject.VisualEffects effects,
+			String aspectCrop
+	) {
 		StringBuilder vf = new StringBuilder();
-		int evenTargetW = targetW > 0 ? Math.max(2, (targetW / 2) * 2) : Math.max(2, (sourceW / 2) * 2);
-		int evenTargetH = targetH > 0 ? Math.max(2, (targetH / 2) * 2) : Math.max(2, (sourceH / 2) * 2);
-		if (targetW > 0 && targetH > 0 && (evenTargetW != sourceW || evenTargetH != sourceH)) {
+		String crop = buildCropFilter(sourceW, sourceH, aspectCrop);
+		int effectiveW = sourceW;
+		int effectiveH = sourceH;
+		if (!crop.isEmpty()) {
+			int[] dims = computeCropDimensions(sourceW, sourceH, aspectCrop);
+			effectiveW = dims[0];
+			effectiveH = dims[1];
+			vf.append(crop).append(',');
+		}
+		int evenTargetW = targetW > 0 ? Math.max(2, (targetW / 2) * 2) : Math.max(2, (effectiveW / 2) * 2);
+		int evenTargetH = targetH > 0 ? Math.max(2, (targetH / 2) * 2) : Math.max(2, (effectiveH / 2) * 2);
+		if (!crop.isEmpty() && targetW > 0 && targetH > 0) {
+			// Fit inside the requested resolution while preserving the cropped aspect ratio.
+			double cropRatio = (double) effectiveW / (double) effectiveH;
+			double targetRatio = (double) evenTargetW / (double) evenTargetH;
+			if (cropRatio < targetRatio) {
+				evenTargetW = Math.max(2, ((int) Math.round(evenTargetH * cropRatio) / 2) * 2);
+			} else {
+				evenTargetH = Math.max(2, ((int) Math.round(evenTargetW / cropRatio) / 2) * 2);
+			}
+		}
+		if (targetW > 0 && targetH > 0 && (evenTargetW != effectiveW || evenTargetH != effectiveH)) {
 			vf.append("scale=")
 					.append(evenTargetW).append(':').append(evenTargetH)
 					.append(":flags=lanczos:in_color_matrix=bt709:in_range=full:out_range=tv");
@@ -298,10 +370,6 @@ public final class EncoderProber {
 		cmd.add("pipe:0");
 
 		if (hasAudio) {
-			if (audioTrack.offsetMs() > 0L) {
-				cmd.add("-ss");
-				cmd.add(String.format(Locale.ROOT, "%.3f", audioTrack.offsetMs() / 1000.0));
-			}
 			cmd.add("-i");
 			cmd.add(audioTrack.filePath());
 			cmd.add("-map");
@@ -316,7 +384,8 @@ public final class EncoderProber {
 		cmd.add("-filter_threads");
 		cmd.add(String.valueOf(filterThreads));
 		cmd.add("-vf");
-		cmd.add(buildVideoFilter(sourceWidth, sourceHeight, settings.width(), settings.height(), flipVertical, effects));
+		cmd.add(buildVideoFilter(sourceWidth, sourceHeight, settings.width(), settings.height(),
+				flipVertical, effects, settings.aspectCrop()));
 
 		cmd.add("-colorspace");
 		cmd.add("bt709");
@@ -331,8 +400,10 @@ public final class EncoderProber {
 
 		if (hasAudio) {
 			float vol = Math.max(0.0f, Math.min(2.0f, audioTrack.volume()));
+			long delayMs = Math.max(0L, audioTrack.offsetMs());
+			String delayFilter = delayMs > 0L ? ",adelay=" + delayMs + ":all=1" : "";
 			cmd.add("-filter:a");
-			cmd.add(String.format(Locale.ROOT, "volume=%.2f", vol));
+			cmd.add(String.format(Locale.ROOT, "volume=%.2f%s", vol, delayFilter));
 			cmd.add("-c:a");
 			cmd.add("aac");
 			cmd.add("-b:a");

@@ -22,6 +22,7 @@ public final class ReplayCameraController {
 	private static CameraMode mode = CameraMode.FREECAM;
 	private static boolean poseInitialized;
 	private static boolean freecamInitialized;
+	private static boolean pathDriving;
 
 	private static double x;
 	private static double y;
@@ -60,6 +61,7 @@ public final class ReplayCameraController {
 		mode = startInFirstPerson ? CameraMode.FIRST_PERSON : CameraMode.FREECAM;
 		poseInitialized = false;
 		freecamInitialized = false;
+		pathDriving = false;
 		vx = vy = vz = 0.0;
 		roll = 0.0f;
 		shakeYaw = shakePitch = shakeRoll = 0.0f;
@@ -78,6 +80,7 @@ public final class ReplayCameraController {
 		mode = CameraMode.FREECAM;
 		poseInitialized = false;
 		freecamInitialized = false;
+		pathDriving = false;
 		vx = vy = vz = 0.0;
 		roll = 0.0f;
 		shakeYaw = shakePitch = shakeRoll = 0.0f;
@@ -275,6 +278,45 @@ public final class ReplayCameraController {
 		}
 	}
 
+	public static boolean isPathDrivingCamera() {
+		return pathDriving;
+	}
+
+	/**
+	 * Evaluates the active project's camera spline at {@code tMs}. Drives the camera during
+	 * offline export or live playback in Free Cam; yields to manual flight while paused.
+	 */
+	public static boolean applyPathAt(double tMs) {
+		if (!ReplayManager.isActive()) {
+			pathDriving = false;
+			return false;
+		}
+		ReplayProject project = ReplayManager.activeProject();
+		if (project == null || !project.useCameraPath()
+				|| project.cameraKeyframes == null || project.cameraKeyframes.isEmpty()) {
+			pathDriving = false;
+			return false;
+		}
+		boolean exporting = ReplayExporter.isExporting();
+		ReplayPlayback pb = ReplayManager.active();
+		boolean livePlaying = pb != null && !pb.isPaused() && mode == CameraMode.FREECAM;
+		if (!exporting && !livePlaying) {
+			pathDriving = false;
+			return false;
+		}
+		CameraPath.Pose pose = CameraPath.evaluate(project.cameraKeyframes, tMs);
+		if (pose == null) {
+			pathDriving = false;
+			return false;
+		}
+		if (exporting && mode != CameraMode.FREECAM) {
+			mode = CameraMode.FREECAM;
+		}
+		jumpToPose(pose.x(), pose.y(), pose.z(), pose.yaw(), pose.pitch(), pose.roll(), pose.fov());
+		pathDriving = true;
+		return true;
+	}
+
 	public static void jumpToPose(double px, double py, double pz, float pyaw, float ppitch, float proll, float pfov) {
 		x = px;
 		y = py;
@@ -400,7 +442,7 @@ public final class ReplayCameraController {
 	}
 
 	public static void onMouseLook(double deltaX, double deltaY) {
-		if (!isFreecam()) {
+		if (!isFreecam() || pathDriving) {
 			return;
 		}
 		yaw += (float) (deltaX * 0.15);

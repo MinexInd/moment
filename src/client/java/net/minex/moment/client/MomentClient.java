@@ -28,6 +28,7 @@ import net.minecraft.client.util.InputUtil;
 import net.minecraft.registry.DynamicRegistryManager;
 import net.minecraft.server.integrated.IntegratedServer;
 import net.minecraft.text.Text;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.Util;
 import net.minex.moment.capture.CaptureConfig;
 import net.minex.moment.capture.CaptureContextProvider;
@@ -36,7 +37,9 @@ import net.minex.moment.capture.ClientboundCapture;
 import net.minex.moment.client.export.ExportSettingsScreen;
 import net.minex.moment.client.export.ReplayExporter;
 import net.minex.moment.client.imgui.ImGuiBackend;
+import net.minex.moment.client.replay.CameraPathRenderer;
 import net.minex.moment.client.replay.RenderSettingsScreen;
+import net.minex.moment.client.replay.RecordingSessionTracker;
 import net.minex.moment.client.replay.ReplayCameraController;
 import net.minex.moment.client.replay.ReplayEditorScreen;
 import net.minex.moment.client.replay.ReplayListScreen;
@@ -84,12 +87,22 @@ public class MomentClient implements ClientModInitializer {
 			boolean autoRecord,
 			boolean shadowMode,
 			int shadowDurationSec,
-			HudPosition hudPosition) {
-		public static final MomentSettings DEFAULT = new MomentSettings(true, true, 60, HudPosition.TOP_RIGHT);
+			HudPosition hudPosition,
+			Boolean keepAcrossServers) {
+		public static final MomentSettings DEFAULT = new MomentSettings(true, true, 60, HudPosition.TOP_RIGHT, true);
+
+		public MomentSettings(boolean autoRecord, boolean shadowMode, int shadowDurationSec, HudPosition hudPosition) {
+			this(autoRecord, shadowMode, shadowDurationSec, hudPosition, true);
+		}
 
 		public MomentSettings {
 			shadowDurationSec = Math.max(15, Math.min(600, shadowDurationSec));
 			hudPosition = hudPosition == null ? HudPosition.TOP_RIGHT : hudPosition;
+			keepAcrossServers = keepAcrossServers == null ? true : keepAcrossServers;
+		}
+
+		public boolean keepRecordingAcrossServers() {
+			return keepAcrossServers == null || keepAcrossServers;
 		}
 
 		public CaptureConfig toCaptureConfig() {
@@ -97,6 +110,8 @@ public class MomentClient implements ClientModInitializer {
 		}
 	}
 
+	private static final KeyBinding.Category MOMENT_CATEGORY =
+			KeyBinding.Category.create(Identifier.of("moment", "controls"));
 	private static String lastDimension = "";
 	private static MomentSettings settings = MomentSettings.DEFAULT;
 	private static KeyBinding recordKey;
@@ -132,39 +147,43 @@ public class MomentClient implements ClientModInitializer {
 		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
 			ImGuiBackend.shutdown();
 			ReplayManager.restoreOnShutdown(client);
+			ClientboundCapture.setSessionArmed(false);
 			ClientboundCapture.onClientStopping();
+			RecordingSessionTracker.finishSession();
 		});
+		CameraPathRenderer.register();
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
 			if (!ReplayManager.isActive()) {
+				RecordingSessionTracker.onWorldDisconnect(System.currentTimeMillis());
 				ClientboundCapture.onWorldDisconnect();
 			}
 		});
 		Util.getIoWorkerExecutor().execute(ClientboundCapture::recoverOrphanedRecordingsOnce);
 
 		recordKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.toggle", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F7, KeyBinding.Category.MISC));
+				"key.moment.toggle", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F7, MOMENT_CATEGORY));
 		KeyBinding bookmarkKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.bookmark", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F8, KeyBinding.Category.MISC));
+				"key.moment.bookmark", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F8, MOMENT_CATEGORY));
 		KeyBinding shadowClipKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.shadow_clip", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F9, KeyBinding.Category.MISC));
+				"key.moment.shadow_clip", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F9, MOMENT_CATEGORY));
 		KeyBinding libraryKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.replays", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F10, KeyBinding.Category.MISC));
+				"key.moment.replays", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F10, MOMENT_CATEGORY));
 		KeyBinding recordChordKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.toggle_shift", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, KeyBinding.Category.MISC));
+				"key.moment.toggle_shift", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, MOMENT_CATEGORY));
 		KeyBinding editorKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.replay_editor", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_M, KeyBinding.Category.MISC));
+				"key.moment.replay_editor", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_M, MOMENT_CATEGORY));
 		KeyBinding freecamKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.camera_mode", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_V, KeyBinding.Category.MISC));
+				"key.moment.camera_mode", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_V, MOMENT_CATEGORY));
 		KeyBinding pauseKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.replay_pause", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_J, KeyBinding.Category.MISC));
+				"key.moment.replay_pause", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_J, MOMENT_CATEGORY));
 		KeyBinding speedKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.replay_speed", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_O, KeyBinding.Category.MISC));
+				"key.moment.replay_speed", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_O, MOMENT_CATEGORY));
 		KeyBinding rollLeftKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.roll_left", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, KeyBinding.Category.MISC));
+				"key.moment.roll_left", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, MOMENT_CATEGORY));
 		KeyBinding rollRightKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.roll_right", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, KeyBinding.Category.MISC));
+				"key.moment.roll_right", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, MOMENT_CATEGORY));
 		KeyBinding rollResetKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.roll_reset", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, KeyBinding.Category.MISC));
+				"key.moment.roll_reset", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, MOMENT_CATEGORY));
 		ReplayCameraController.registerRollKeys(rollLeftKey, rollRightKey, rollResetKey);
 
 		ClientboundCapture.addListener(new ClientboundCapture.Listener() {
@@ -189,6 +208,14 @@ public class MomentClient implements ClientModInitializer {
 
 			@Override
 			public void onRecordingSaved(Path file) {
+				ReplayProject sessionProj = RecordingSessionTracker.onRecordingSaved(
+						file, settings.keepRecordingAcrossServers(), settings.autoRecord());
+				if (sessionProj != null) {
+					MomentHud.pushToast(
+							"Session Updated (" + RecordingSessionTracker.chapterCount() + " clips)",
+							sessionProj.displayName, 0xFF3B82F6);
+					return;
+				}
 				CaptureSession session = ClientboundCapture.active();
 				if (session != null && !session.isClosed()) {
 					MomentHud.pushToast("Clip Saved - Ready for Next",
@@ -402,7 +429,8 @@ public class MomentClient implements ClientModInitializer {
 						loaded.autoRecord(),
 						loaded.shadowMode(),
 						loaded.shadowDurationSec() <= 0 ? 60 : loaded.shadowDurationSec(),
-						loaded.hudPosition());
+						loaded.hudPosition(),
+						loaded.keepRecordingAcrossServers());
 			}
 		} catch (Exception e) {
 			LOGGER.warn("could not read capture config {}", file, e);
@@ -670,9 +698,19 @@ public class MomentClient implements ClientModInitializer {
 		}
 		CaptureSession session = ClientboundCapture.active();
 		if (session != null && !session.isClosed()) {
+			boolean wasRecording = session.isRecordingActive();
+			if (wasRecording) {
+				ClientboundCapture.setSessionArmed(false);
+			} else if (settings.keepRecordingAcrossServers()) {
+				RecordingSessionTracker.arm(System.currentTimeMillis());
+				ClientboundCapture.setSessionArmed(true);
+			}
 			ClientboundCapture.toggleAsync().whenComplete((path, err) -> {
 				if (err != null) {
 					LOGGER.error("toggle recording failed", err);
+				}
+				if (wasRecording) {
+					RecordingSessionTracker.finishSession();
 				}
 			});
 			return;

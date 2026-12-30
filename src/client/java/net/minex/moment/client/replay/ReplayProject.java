@@ -113,6 +113,9 @@ public final class ReplayProject {
 	public Boolean showBossBar;
 	public Boolean showScoreboard;
 	public Boolean ruleOfThirds;
+	public List<CameraPath.CameraKeyframe> cameraKeyframes = new ArrayList<>();
+	public Boolean useCameraPath;
+	public Boolean showCameraPath;
 
 	public ReplayProject() {
 	}
@@ -373,6 +376,11 @@ public final class ReplayProject {
 		}
 		if (gameAudioVolume != null) {
 			gameAudioVolume = Math.max(0.0f, Math.min(2.0f, gameAudioVolume));
+		}
+		if (cameraKeyframes == null) {
+			cameraKeyframes = new ArrayList<>();
+		} else {
+			cameraKeyframes = new ArrayList<>(CameraPath.sort(cameraKeyframes));
 		}
 	}
 
@@ -742,6 +750,57 @@ public final class ReplayProject {
 		this.ruleOfThirds = enabled;
 	}
 
+	public boolean useCameraPath() {
+		return useCameraPath == null || useCameraPath;
+	}
+
+	public void setUseCameraPath(boolean enabled) {
+		this.useCameraPath = enabled;
+	}
+
+	public boolean showCameraPath() {
+		return showCameraPath == null || showCameraPath;
+	}
+
+	public void setShowCameraPath(boolean enabled) {
+		this.showCameraPath = enabled;
+	}
+
+	public List<CameraPath.CameraKeyframe> sortedCameraKeyframes() {
+		return CameraPath.sort(cameraKeyframes);
+	}
+
+	public int putCameraKeyframe(CameraPath.CameraKeyframe kf) {
+		if (kf == null) {
+			return -1;
+		}
+		if (cameraKeyframes == null) {
+			cameraKeyframes = new ArrayList<>();
+		}
+		for (int i = 0; i < cameraKeyframes.size(); i++) {
+			CameraPath.CameraKeyframe existing = cameraKeyframes.get(i);
+			if (existing != null && Math.abs(existing.atMs() - kf.atMs()) <= 20L) {
+				cameraKeyframes.set(i, kf);
+				cameraKeyframes = new ArrayList<>(CameraPath.sort(cameraKeyframes));
+				return cameraKeyframes.indexOf(kf);
+			}
+		}
+		cameraKeyframes.add(kf);
+		cameraKeyframes = new ArrayList<>(CameraPath.sort(cameraKeyframes));
+		return cameraKeyframes.indexOf(kf);
+	}
+
+	public boolean removeCameraKeyframeAt(int sortedIndex) {
+		List<CameraPath.CameraKeyframe> sorted = sortedCameraKeyframes();
+		if (sortedIndex < 0 || sortedIndex >= sorted.size()) {
+			return false;
+		}
+		List<CameraPath.CameraKeyframe> updated = new ArrayList<>(sorted);
+		updated.remove(sortedIndex);
+		cameraKeyframes = updated;
+		return true;
+	}
+
 	public float gameAudioVolume() {
 		return gameAudioVolume == null ? 1.0f : Math.max(0.0f, Math.min(2.0f, gameAudioVolume));
 	}
@@ -777,6 +836,11 @@ public final class ReplayProject {
 			this.showBossBar = copy.showBossBar;
 			this.showScoreboard = copy.showScoreboard;
 			this.ruleOfThirds = copy.ruleOfThirds;
+			this.cameraKeyframes = copy.cameraKeyframes == null
+					? new ArrayList<>()
+					: new ArrayList<>(CameraPath.sort(copy.cameraKeyframes));
+			this.useCameraPath = copy.useCameraPath;
+			this.showCameraPath = copy.showCameraPath;
 			normalize(this.replayId);
 			return true;
 		} catch (Exception e) {

@@ -64,6 +64,7 @@ public final class ClientboundCapture {
 	private static final long BACKPRESSURE_WARN_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(2);
 
 	private static final AtomicReference<CaptureSession> ACTIVE = new AtomicReference<>();
+	private static volatile boolean sessionArmed;
 	private static final List<Listener> LISTENERS = new CopyOnWriteArrayList<>();
 	private static final AtomicBoolean ORPHANS_RECOVERED = new AtomicBoolean();
 	private static final AtomicLong LAST_BACKPRESSURE_WARN_NANOS = new AtomicLong();
@@ -96,6 +97,7 @@ public final class ClientboundCapture {
 		awaitPendingCloses(5_000L);
 		recordingsDirOverride = null;
 		nanoClockOverride = null;
+		sessionArmed = false;
 		config = CaptureConfig.DEFAULT;
 		contextProvider = () -> CaptureContextProvider.Context.EMPTY;
 	}
@@ -129,6 +131,14 @@ public final class ClientboundCapture {
 		contextProvider = provider != null ? provider : () -> CaptureContextProvider.Context.EMPTY;
 	}
 
+	public static boolean isSessionArmed() {
+		return sessionArmed;
+	}
+
+	public static void setSessionArmed(boolean armed) {
+		sessionArmed = armed;
+	}
+
 	public static void setConfig(CaptureConfig newConfig) {
 		config = newConfig != null ? newConfig : CaptureConfig.DEFAULT;
 	}
@@ -159,7 +169,7 @@ public final class ClientboundCapture {
 					toClose = current;
 				}
 			}
-			boolean standby = !cfg.autoRecord();
+			boolean standby = !cfg.autoRecord() && !sessionArmed;
 			beginIfAbsent("config", true, standby, ownerChannel);
 			if (toClose != null) {
 				closeSessionAsync(toClose);
@@ -176,7 +186,7 @@ public final class ClientboundCapture {
 						toClose = current;
 					}
 				}
-				boolean standby = !cfg.autoRecord();
+				boolean standby = !cfg.autoRecord() && !sessionArmed;
 				beginIfAbsent("play", false, standby, ownerChannel);
 				CaptureSession started = ACTIVE.get();
 				if (started != null && started.matchesOwner(ownerChannel)) {
