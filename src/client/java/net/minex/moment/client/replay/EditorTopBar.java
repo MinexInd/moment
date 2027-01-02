@@ -7,7 +7,7 @@ import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiStyleVar;
 import imgui.flag.ImGuiWindowFlags;
-import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.Minecraft;
 import net.minex.moment.client.imgui.ImGuiBackend;
 import net.minex.moment.client.imgui.ImGuiTheme;
 
@@ -17,7 +17,7 @@ final class EditorTopBar {
 	private EditorTopBar() {
 	}
 
-	static void draw(ReplayEditorScreen editor, MinecraftClient client, float displayW) {
+	static void draw(ReplayEditorScreen editor, Minecraft client, float displayW) {
 		int flags = ImGuiWindowFlags.NoTitleBar
 				| ImGuiWindowFlags.NoResize
 				| ImGuiWindowFlags.NoMove

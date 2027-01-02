@@ -1,11 +1,15 @@
 package net.minex.moment.client.mixin;
 
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.ChatInputSuggestor;
-import net.minecraft.text.OrderedText;
-import net.minecraft.text.Style;
-import net.minecraft.util.Formatting;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+//? if >=26.1 {
+/*import net.minecraft.client.gui.GuiGraphicsExtractor;*/
+//? } else {
+import net.minecraft.client.gui.GuiGraphics;
+//? }
+import net.minecraft.client.gui.components.CommandSuggestions;
+import net.minecraft.network.chat.Style;
+import net.minecraft.util.FormattedCharSequence;
 import net.minex.moment.client.replay.ReplayManager;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -21,34 +25,48 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * when a replay's command dispatcher has no commands loaded, prevents typed slash commands in
  * replayed ChatScreen from rendering in bright red with "Unknown or incomplete command" errors.
  */
-@Mixin(ChatInputSuggestor.class)
+@Mixin(CommandSuggestions.class)
 public class ChatInputSuggestorMixin {
-	@Shadow @Final MinecraftClient client;
+	@Shadow @Final Minecraft minecraft;
 
 	@Unique
 	private boolean moment$isReplayWithoutCommandTree() {
-		if (!ReplayManager.isActive() || client == null || client.player == null || client.player.networkHandler == null) {
+		if (!ReplayManager.isActive() || minecraft == null || minecraft.player == null || minecraft.player.connection == null) {
 			return false;
 		}
-		var dispatcher = client.player.networkHandler.getCommandDispatcher();
+		//? if >=26.3 {
+		/*return true;*/
+		//? } else {
+		var dispatcher = minecraft.player.connection.getCommands();
 		return dispatcher == null || dispatcher.getRoot().getChildren().isEmpty();
+		//? }
 	}
 
-	@Inject(method = "provideRenderText(Ljava/lang/String;I)Lnet/minecraft/text/OrderedText;",
+	@Inject(method = "formatChat(Ljava/lang/String;I)Lnet/minecraft/util/FormattedCharSequence;",
 			at = @At("HEAD"), cancellable = true)
 	private void moment$avoidRedUnknownCommandWithoutTree(
-			String original, int firstCharacterIndex, CallbackInfoReturnable<OrderedText> cir) {
+			String original, int firstCharacterIndex, CallbackInfoReturnable<FormattedCharSequence> cir) {
 		if (moment$isReplayWithoutCommandTree()) {
-			cir.setReturnValue(OrderedText.styledForwardsVisitedString(
-					original, Style.EMPTY.withColor(Formatting.GRAY)));
+			cir.setReturnValue(FormattedCharSequence.forward(
+					original, Style.EMPTY.withColor(ChatFormatting.GRAY)));
 		}
 	}
 
-	@Inject(method = "renderMessages(Lnet/minecraft/client/gui/DrawContext;)V",
+	//? if >=26.1 {
+	/*@Inject(method = "extractUsage(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V",
 			at = @At("HEAD"), cancellable = true)
-	private void moment$suppressUnknownCommandErrorBoxWithoutTree(DrawContext context, CallbackInfo ci) {
+	private void moment$suppressUnknownCommandErrorBoxWithoutTree(GuiGraphicsExtractor context, CallbackInfo ci) {
+		if (moment$isReplayWithoutCommandTree()) {
+			ci.cancel();
+		}
+	}*/
+	//? } else {
+	@Inject(method = "renderUsage(Lnet/minecraft/client/gui/GuiGraphics;)V",
+			at = @At("HEAD"), cancellable = true)
+	private void moment$suppressUnknownCommandErrorBoxWithoutTree(GuiGraphics context, CallbackInfo ci) {
 		if (moment$isReplayWithoutCommandTree()) {
 			ci.cancel();
 		}
 	}
+	//? }
 }

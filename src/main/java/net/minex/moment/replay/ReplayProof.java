@@ -1,7 +1,7 @@
 package net.minex.moment.replay;
 
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.registry.DynamicRegistryManager;
+import net.minecraft.core.RegistryAccess;
 import net.minex.moment.capture.CaptureSession;
 import net.minex.moment.capture.ClientboundCapture;
 import net.minex.moment.rec.MomentFormat;
@@ -17,7 +17,7 @@ public final class ReplayProof {
 	private ReplayProof() {
 	}
 
-	public static String runLatest(DynamicRegistryManager playRegistries) {
+	public static String runLatest(RegistryAccess playRegistries) {
 		Path dir = FabricLoader.getInstance().getGameDir().resolve("moment").resolve("recordings");
 		if (!Files.isDirectory(dir)) {
 			return "no complete config recording found";

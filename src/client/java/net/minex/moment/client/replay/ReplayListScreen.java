@@ -7,10 +7,15 @@ import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiStyleVar;
 import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImString;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.text.Text;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+//? if >=1.21.11 {
 import net.minecraft.util.Util;
+//? } else {
+/*import net.minecraft.Util;*/
+//? }
+import net.minex.moment.client.compat.VersionCompat;
 import net.minex.moment.client.export.ExportSettingsScreen;
 import net.minex.moment.client.export.ReplayExporter;
 import net.minex.moment.client.imgui.ImGuiBackend;
@@ -72,7 +77,7 @@ public final class ReplayListScreen extends ImGuiScreen {
 	float railWidth = 186.0f;
 
 	public ReplayListScreen(Screen parent) {
-		super(Text.translatable("moment.replays"));
+		super(Component.translatable("moment.replays"));
 		this.parent = parent;
 	}
 
@@ -89,11 +94,11 @@ public final class ReplayListScreen extends ImGuiScreen {
 			} catch (IOException e) {
 				throw new CompletionException(e);
 			}
-		}, Util.getIoWorkerExecutor()).whenComplete((result, err) -> {
-			if (this.client == null) {
+		}, Util.ioPool()).whenComplete((result, err) -> {
+			if (this.minecraft == null) {
 				return;
 			}
-			this.client.execute(() -> {
+			this.minecraft.execute(() -> {
 				if (gen != generation) {
 					return;
 				}
@@ -154,30 +159,30 @@ public final class ReplayListScreen extends ImGuiScreen {
 	}
 
 	private void watchRecording(ReplayEntry rec) {
-		if (rec == null || !rec.playable() || this.client == null) return;
-		MinecraftClient mc = this.client;
+		if (rec == null || !rec.playable() || this.minecraft == null) return;
+		Minecraft mc = this.minecraft;
 		ImGuiBackend.runAfterFrame(() -> ReplayManager.play(mc, rec.file()));
 	}
 
 	private void createProjectFrom(ReplayEntry rec) {
-		if (rec == null || !rec.playable() || this.client == null) return;
-		this.client.setScreen(new CreateProjectScreen(this, rec.file(), rec.id(), rec.effectiveTitle() + " Edit",
+		if (rec == null || !rec.playable() || this.minecraft == null) return;
+		VersionCompat.setScreen(this.minecraft, new CreateProjectScreen(this, rec.file(), rec.id(), rec.effectiveTitle() + " Edit",
 				rec.durationMs(), rec.clipStartMs(), rec.clipEndMs(), rec.worldName()));
 	}
 
 	private void openProject(ReplayProject proj) {
-		if (proj == null || this.client == null) return;
-		MinecraftClient mc = this.client;
+		if (proj == null || this.minecraft == null) return;
+		Minecraft mc = this.minecraft;
 		ImGuiBackend.runAfterFrame(() -> ReplayManager.playProject(mc, proj));
 	}
 
 	private void exportItem(LibraryItem item) {
-		if (item == null || ReplayExporter.isRunning() || this.client == null) return;
+		if (item == null || ReplayExporter.isRunning() || this.minecraft == null) return;
 		if (item.isProject()) {
 			ReplayProject project = item.project();
 			Path file = resolveProjectFile(project);
 			if (file == null) return;
-			this.client.setScreen(new ExportSettingsScreen(this, file, project.totalExportDurationMs(0L), project));
+			VersionCompat.setScreen(this.minecraft, new ExportSettingsScreen(this, file, project.totalExportDurationMs(0L), project));
 		} else if (item.recording() != null && item.recording().playable()) {
 			ReplayEntry selected = item.recording();
 			ReplayProject existing = ReplayProject.loadIfExists(selected.id());
@@ -190,19 +195,19 @@ public final class ReplayListScreen extends ImGuiScreen {
 				rawProj.setTrimIn(selected.clipStartMs());
 				rawProj.setTrimOut(selected.clipEndMs());
 			}
-			this.client.setScreen(new ExportSettingsScreen(this, selected.file(), selected.durationMs(), rawProj));
+			VersionCompat.setScreen(this.minecraft, new ExportSettingsScreen(this, selected.file(), selected.durationMs(), rawProj));
 		}
 	}
 
 	private void openShaders(LibraryItem item) {
-		if (item == null || this.client == null) return;
+		if (item == null || this.minecraft == null) return;
 		if (item.isProject()) {
 			ReplayProject project = item.project();
 			Path file = resolveProjectFile(project);
 			if (file == null) return;
-			this.client.setScreen(new RenderSettingsScreen(this, file, project.storageKey(), -1L, project));
+			VersionCompat.setScreen(this.minecraft, new RenderSettingsScreen(this, file, project.storageKey(), -1L, project));
 		} else if (item.recording() != null && item.recording().playable()) {
-			this.client.setScreen(new RenderSettingsScreen(this, item.recording()));
+			VersionCompat.setScreen(this.minecraft, new RenderSettingsScreen(this, item.recording()));
 		}
 	}
 
@@ -222,7 +227,7 @@ public final class ReplayListScreen extends ImGuiScreen {
 	}
 
 	@Override
-	public void close() {
+	public void onClose() {
 		if (deleteModalOpen) {
 			deleteModalOpen = false;
 			return;
@@ -231,13 +236,13 @@ public final class ReplayListScreen extends ImGuiScreen {
 			renameModalOpen = false;
 			return;
 		}
-		if (this.client != null) {
-			this.client.setScreen(parent);
+		if (this.minecraft != null) {
+			VersionCompat.setScreen(this.minecraft, parent);
 		}
 	}
 
 	@Override
-	public void buildImGui(MinecraftClient client) {
+	public void buildImGui(Minecraft client) {
 		if (!loadedOnce) {
 			loadedOnce = true;
 			reload();
@@ -310,11 +315,11 @@ public final class ReplayListScreen extends ImGuiScreen {
 					} catch (IOException e) {
 						org.slf4j.LoggerFactory.getLogger("moment").warn("could not create recordings dir: {}", e.toString());
 					}
-					Util.getOperatingSystem().open(ReplayFiles.recordingsDir().toFile());
+					VersionCompat.openPath(ReplayFiles.recordingsDir());
 				}
 				ImGui.setCursorPosX(10.0f);
 				if (ImGuiTheme.navButton("##nav_settings", "settings", "Settings", false, navW, 30.0f)) {
-					client.setScreen(new MomentSettingsScreen(this));
+					VersionCompat.setScreen(client, new MomentSettingsScreen(this));
 				}
 			}
 			ImGui.endChild();
@@ -340,7 +345,7 @@ public final class ReplayListScreen extends ImGuiScreen {
 		ImGui.popStyleColor();
 		ImGui.popStyleVar();
 		if (closeClicked) {
-			close();
+			onClose();
 		}
 
 		if (renameNeedsOpen) {
@@ -355,7 +360,7 @@ public final class ReplayListScreen extends ImGuiScreen {
 		drawDeleteModal();
 	}
 
-	private void drawMainPane(MinecraftClient client) {
+	private void drawMainPane(Minecraft client) {
 		float paneW = Math.max(200.0f, ImGui.getWindowWidth() - 28.0f);
 		ReplayPlayback playback = ReplayManager.active();
 		if (playback != null) {
@@ -769,7 +774,7 @@ public final class ReplayListScreen extends ImGuiScreen {
 				long clipStartMs,
 				long clipEndMs,
 				String worldName) {
-			super(Text.literal("New Editor Project"));
+			super(Component.literal("New Editor Project"));
 			this.back = back;
 			this.recordingFile = recordingFile;
 			this.replayId = replayId;
@@ -805,21 +810,21 @@ public final class ReplayListScreen extends ImGuiScreen {
 						worldName.isBlank() ? recordingFile.getFileName().toString() : worldName));
 				created.save();
 			}
-			if (this.client != null) {
-				MinecraftClient mc = this.client;
+			if (this.minecraft != null) {
+				Minecraft mc = this.minecraft;
 				ImGuiBackend.runAfterFrame(() -> ReplayManager.playProject(mc, created));
 			}
 		}
 
 		@Override
-		public void close() {
-			if (this.client != null) {
-				this.client.setScreen(back);
+		public void onClose() {
+			if (this.minecraft != null) {
+				VersionCompat.setScreen(this.minecraft, back);
 			}
 		}
 
 		@Override
-		public void buildImGui(MinecraftClient client) {
+		public void buildImGui(Minecraft client) {
 			float dw = ImGui.getIO().getDisplaySizeX();
 			float dh = ImGui.getIO().getDisplaySizeY();
 			ImGui.getBackgroundDrawList().addRectFilled(0, 0, dw, dh, ImGuiTheme.SCRIM);
@@ -848,7 +853,7 @@ public final class ReplayListScreen extends ImGuiScreen {
 				float bw = (w - 40.0f) * 0.5f;
 				ImGui.setCursorPos(16.0f, h - 44.0f);
 				if (ImGuiTheme.chromeButton("##cp_cancel", null, "Cancel", bw, 30.0f, ImGuiTheme.ButtonKind.SUBTLE)) {
-					close();
+					onClose();
 				}
 				ImGui.sameLine(0.0f, 8.0f);
 				if (ImGuiTheme.chromeButton("##cp_ok", "play", "Create & Open", bw, 30.0f, ImGuiTheme.ButtonKind.PRIMARY) || enter) {
@@ -859,7 +864,7 @@ public final class ReplayListScreen extends ImGuiScreen {
 			ImGui.popStyleColor(2);
 			ImGui.popStyleVar();
 			if (closeClicked) {
-				close();
+				onClose();
 			}
 		}
 	}

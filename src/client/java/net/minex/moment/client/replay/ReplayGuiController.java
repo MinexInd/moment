@@ -1,28 +1,34 @@
 package net.minex.moment.client.replay;
 
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.ChatScreen;
-import net.minecraft.client.gui.screen.DeathScreen;
-import net.minecraft.client.gui.screen.DisconnectedScreen;
-import net.minecraft.client.gui.screen.GameMenuScreen;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.screen.TitleScreen;
-import net.minecraft.client.gui.screen.ingame.CreativeInventoryScreen;
-import net.minecraft.client.gui.screen.ingame.HandledScreen;
-import net.minecraft.client.gui.screen.ingame.InventoryScreen;
-import net.minecraft.client.gui.screen.world.LevelLoadingScreen;
-import net.minecraft.client.gui.widget.TextFieldWidget;
-import net.minecraft.screen.ScreenHandler;
-import net.minecraft.screen.slot.SlotActionType;
+import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.client.Minecraft;
+//? if >=26.1 {
+/*import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.world.inventory.ContainerInput;*/
+//? } else {
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.world.inventory.ClickType;
+//? }
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.gui.screens.DeathScreen;
+import net.minecraft.client.gui.screens.DisconnectedScreen;
+import net.minecraft.client.gui.screens.LevelLoadingScreen;
+import net.minecraft.client.gui.screens.PauseScreen;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minex.moment.capture.ClientboundCapture;
 import net.minex.moment.client.MomentClient;
 import net.minex.moment.client.MomentHud;
+import net.minex.moment.client.compat.VersionCompat;
 import net.minex.moment.client.export.ExportSettingsScreen;
 import net.minex.moment.client.export.ReplayExporter;
 import net.minex.moment.client.mixin.ChatScreenAccessor;
 import net.minex.moment.rec.MomentFormat;
-import org.lwjgl.glfw.GLFW;
 
 import java.util.List;
 
@@ -72,11 +78,12 @@ public final class ReplayGuiController {
 		nextCursorEvt = null;
 	}
 
-	public static void onReplayStop(MinecraftClient client) {
-		if (client != null && ((syntheticScreen != null && client.currentScreen == syntheticScreen)
-				|| (capturedContainerScreen != null && client.currentScreen == capturedContainerScreen)
-				|| client.currentScreen instanceof DeathScreen)) {
-			client.setScreen(null);
+	public static void onReplayStop(Minecraft client) {
+		Screen cur = VersionCompat.screen(client);
+		if (client != null && ((syntheticScreen != null && cur == syntheticScreen)
+				|| (capturedContainerScreen != null && cur == capturedContainerScreen)
+				|| cur instanceof DeathScreen)) {
+			VersionCompat.setScreen(client, null);
 		}
 		syntheticScreen = null;
 		capturedContainerScreen = null;
@@ -105,7 +112,7 @@ public final class ReplayGuiController {
 	}
 
 	public static void captureContainerScreen(Screen screen) {
-		if (screen instanceof HandledScreen<?>) {
+		if (screen instanceof AbstractContainerScreen<?>) {
 			capturedContainerScreen = screen;
 		}
 	}
@@ -123,14 +130,15 @@ public final class ReplayGuiController {
 	}
 
 	/** Captures client-side screen opens/closes, chat typing, and normalized cursor positions during live play. */
-	public static void captureFrame(MinecraftClient client) {
-		if (ReplayManager.isActive() || client == null || client.world == null) {
+	public static void captureFrame(Minecraft client) {
+		if (ReplayManager.isActive() || client == null || client.level == null) {
 			return;
 		}
-		if (client.currentScreen == null && lastCapturedScreenKind.isEmpty()) {
+		Screen cur = VersionCompat.screen(client);
+		if (cur == null && lastCapturedScreenKind.isEmpty()) {
 			return;
 		}
-		String kind = classifyScreen(client.currentScreen);
+		String kind = classifyScreen(cur);
 		if (!kind.equals(lastCapturedScreenKind)) {
 			if (kind.isEmpty()) {
 				ClientboundCapture.recordClientEvent(MomentFormat.EVT_SCREEN_CLOSE, 0, 0.0f, 0.0f, "");
@@ -143,10 +151,10 @@ public final class ReplayGuiController {
 			lastCursorY = -1.0f;
 		}
 
-		if (client.currentScreen instanceof ChatScreen chat) {
-			TextFieldWidget field = ((ChatScreenAccessor) chat).moment$getChatField();
+		if (cur instanceof ChatScreen chat) {
+			EditBox field = ((ChatScreenAccessor) chat).moment$getChatField();
 			if (field != null) {
-				String text = field.getText();
+				String text = field.getValue();
 				if (!text.equals(lastCapturedChatDraft)) {
 					lastCapturedChatDraft = text;
 					ClientboundCapture.recordClientEvent(MomentFormat.EVT_CHAT_DRAFT, 0, 0.0f, 0.0f, text);
@@ -156,13 +164,11 @@ public final class ReplayGuiController {
 
 		if (!kind.isEmpty() && client.getWindow() != null) {
 			long now = System.nanoTime();
-			int w = Math.max(1, client.getWindow().getWidth());
-			int h = Math.max(1, client.getWindow().getHeight());
-			float nx = Math.max(0.0f, Math.min(1.0f, (float) (client.mouse.getX() / w)));
-			float ny = Math.max(0.0f, Math.min(1.0f, (float) (client.mouse.getY() / h)));
-			int buttons = (client.mouse.wasLeftButtonClicked() ? 1 : 0)
-					| (client.mouse.wasRightButtonClicked() ? 2 : 0)
-					| (client.mouse.wasMiddleButtonClicked() ? 4 : 0);
+			int w = Math.max(1, client.getWindow().getScreenWidth());
+			int h = Math.max(1, client.getWindow().getScreenHeight());
+			float nx = Math.max(0.0f, Math.min(1.0f, VersionCompat.cursorX(client) / w));
+			float ny = Math.max(0.0f, Math.min(1.0f, VersionCompat.cursorY(client) / h));
+			int buttons = VersionCompat.mouseButtonMask(client);
 			if (Math.abs(nx - lastCursorX) > 0.002f || Math.abs(ny - lastCursorY) > 0.002f
 					|| now - lastCursorNanos >= 33_000_000L) {
 				lastCursorNanos = now;
@@ -185,7 +191,7 @@ public final class ReplayGuiController {
 		return Math.round(replayCursorY * screenHeight);
 	}
 
-	public static boolean shouldShowHudAndGuis(MinecraftClient client) {
+	public static boolean shouldShowHudAndGuis(Minecraft client) {
 		if (!ReplayManager.isActive() || client == null) {
 			return false;
 		}
@@ -199,22 +205,23 @@ public final class ReplayGuiController {
 		if (project != null && !project.includeHudAndGuis()) {
 			return false;
 		}
-		if (client.currentScreen instanceof ReplayEditorScreen) {
+		Screen cur = VersionCompat.screen(client);
+		if (cur instanceof ReplayEditorScreen) {
 			return false;
 		}
-		return !(client.currentScreen instanceof GameMenuScreen)
-				&& !(client.currentScreen instanceof RenderSettingsScreen)
-				&& !(client.currentScreen instanceof ExportSettingsScreen)
-				&& !(client.currentScreen instanceof ReplayListScreen)
-				&& !(client.currentScreen instanceof MomentSettingsScreen);
+		return !(cur instanceof PauseScreen)
+				&& !(cur instanceof RenderSettingsScreen)
+				&& !(cur instanceof ExportSettingsScreen)
+				&& !(cur instanceof ReplayListScreen)
+				&& !(cur instanceof MomentSettingsScreen);
 	}
 
 	/** True when Studio is open in 1st-person POV and Inventory & GUIs preview should render inside the viewport. */
-	public static boolean shouldRenderEmbeddedInEditor(MinecraftClient client) {
+	public static boolean shouldRenderEmbeddedInEditor(Minecraft client) {
 		if (!ReplayManager.isActive() || client == null || ReplayExporter.isExporting()) {
 			return false;
 		}
-		if (!(client.currentScreen instanceof ReplayEditorScreen)) {
+		if (!(VersionCompat.screen(client) instanceof ReplayEditorScreen)) {
 			return false;
 		}
 		if (!ReplayCameraController.isFirstPersonPov()) {
@@ -224,11 +231,12 @@ public final class ReplayGuiController {
 		return project == null || project.includeHudAndGuis();
 	}
 
-	public static void closeIfNeeded(MinecraftClient client) {
-		if (client != null && ((syntheticScreen != null && client.currentScreen == syntheticScreen)
-				|| (capturedContainerScreen != null && client.currentScreen == capturedContainerScreen)
-				|| isReplayedScreen(client.currentScreen))) {
-			client.setScreen(null);
+	public static void closeIfNeeded(Minecraft client) {
+		Screen cur = VersionCompat.screen(client);
+		if (client != null && ((syntheticScreen != null && cur == syntheticScreen)
+				|| (capturedContainerScreen != null && cur == capturedContainerScreen)
+				|| isReplayedScreen(cur))) {
+			VersionCompat.setScreen(client, null);
 		}
 		syntheticScreen = null;
 		activeReplayedKind = "";
@@ -239,7 +247,7 @@ public final class ReplayGuiController {
 		if (screen == null || !ReplayManager.isActive()) {
 			return false;
 		}
-		if (screen instanceof GameMenuScreen
+		if (screen instanceof PauseScreen
 				|| screen instanceof ReplayEditorScreen
 				|| screen instanceof RenderSettingsScreen
 				|| screen instanceof ExportSettingsScreen
@@ -253,8 +261,8 @@ public final class ReplayGuiController {
 		return screen == syntheticScreen
 				|| screen == capturedContainerScreen
 				|| screen instanceof InventoryScreen
-				|| screen instanceof CreativeInventoryScreen
-				|| screen instanceof HandledScreen<?>
+				|| screen instanceof CreativeModeInventoryScreen
+				|| screen instanceof AbstractContainerScreen<?>
 				|| screen instanceof ChatScreen
 				|| screen instanceof DeathScreen;
 	}
@@ -264,7 +272,7 @@ public final class ReplayGuiController {
 	 * in exact chronological order (interleaved with S2C container/slot packets during both seeks and live playback).
 	 * Runs unconditionally regardless of camera mode or open editor so player inventory & hotbar stay instant and exact.
 	 */
-	public static void applyInventoryEventsUpTo(MinecraftClient client, ReplayPlayback playback, double absMs) {
+	public static void applyInventoryEventsUpTo(Minecraft client, ReplayPlayback playback, double absMs) {
 		if (client == null || client.player == null || playback == null) {
 			return;
 		}
@@ -288,7 +296,7 @@ public final class ReplayGuiController {
 	 * Synchronizes inventory state (always), replayed Inventory/Creative/Chat/Handled screens,
 	 * chat draft, and recorded mouse cursor at {@code replayTimeMs} in both Watch mode and Studio 1P POV.
 	 */
-	public static void applyAt(MinecraftClient client, ReplayPlayback playback, double replayTimeMs) {
+	public static void applyAt(Minecraft client, ReplayPlayback playback, double replayTimeMs) {
 		if (client == null || playback == null || client.player == null) {
 			return;
 		}
@@ -300,7 +308,7 @@ public final class ReplayGuiController {
 			applyInventoryEventsUpTo(client, playback, playback.safeInventoryEventCeilingMs(absMs));
 		}
 
-		if (client.currentScreen instanceof GameMenuScreen) {
+		if (VersionCompat.screen(client) instanceof PauseScreen) {
 			return;
 		}
 
@@ -400,7 +408,7 @@ public final class ReplayGuiController {
 		if (prevCursor != null) {
 			boolean anyActiveScreen = !desiredScreen.isEmpty()
 					|| capturedContainerScreen != null
-					|| isReplayedScreen(client.currentScreen);
+					|| isReplayedScreen(VersionCompat.screen(client));
 			hasReplayCursor = anyActiveScreen;
 			if (nextCursor != null && nextCursor.tRelMs() > prevCursor.tRelMs()) {
 				double u = (absMs - prevCursor.tRelMs()) / (double) (nextCursor.tRelMs() - prevCursor.tRelMs());
@@ -416,40 +424,41 @@ public final class ReplayGuiController {
 		}
 	}
 
-	private static void syncDirectScreen(MinecraftClient client, String desiredScreen, String latestChatDraft) {
+	private static void syncDirectScreen(Minecraft client, String desiredScreen, String latestChatDraft) {
+		Screen cur = VersionCompat.screen(client);
 		if (!desiredScreen.equals(activeReplayedKind)
-				|| (!desiredScreen.isEmpty() && client.currentScreen == null)) {
+				|| (!desiredScreen.isEmpty() && cur == null)) {
 			activeReplayedKind = desiredScreen;
 			if (desiredScreen.isEmpty()) {
-				if ((syntheticScreen != null && client.currentScreen == syntheticScreen)
-						|| (capturedContainerScreen != null && client.currentScreen == capturedContainerScreen)
-						|| client.currentScreen instanceof HandledScreen<?>
-						|| client.currentScreen instanceof DeathScreen) {
-					client.setScreen(null);
+				if ((syntheticScreen != null && cur == syntheticScreen)
+						|| (capturedContainerScreen != null && cur == capturedContainerScreen)
+						|| cur instanceof AbstractContainerScreen<?>
+						|| cur instanceof DeathScreen) {
+					VersionCompat.setScreen(client, null);
 				}
 				syntheticScreen = null;
 				capturedContainerScreen = null;
-			} else if ("death".equals(desiredScreen) && client.currentScreen instanceof DeathScreen) {
+			} else if ("death".equals(desiredScreen) && cur instanceof DeathScreen) {
 				// Keep vanilla's packet-opened DeathScreen so the recorded death message and score stay intact.
 				syntheticScreen = null;
-			} else if (client.currentScreen == null
-					|| client.currentScreen == syntheticScreen
-					|| client.currentScreen == capturedContainerScreen
-					|| client.currentScreen instanceof DeathScreen) {
+			} else if (cur == null
+					|| cur == syntheticScreen
+					|| cur == capturedContainerScreen
+					|| cur instanceof DeathScreen) {
 				Screen next = createReplayedScreen(client, desiredScreen, latestChatDraft);
 				if (next != null) {
 					syntheticScreen = (next == capturedContainerScreen) ? null : next;
-					client.setScreen(next);
+					VersionCompat.setScreen(client, next);
 				}
 			}
 		}
 
-		if (client.currentScreen instanceof ChatScreen chat && latestChatDraft != null) {
+		if (VersionCompat.screen(client) instanceof ChatScreen chat && latestChatDraft != null) {
 			syncChatField(chat, latestChatDraft);
 		}
 	}
 
-	private static void syncEmbeddedScreen(MinecraftClient client, String desiredScreen, String latestChatDraft) {
+	private static void syncEmbeddedScreen(Minecraft client, String desiredScreen, String latestChatDraft) {
 		if (!desiredScreen.equals(activeReplayedKind) || (!desiredScreen.isEmpty() && syntheticScreen == null && capturedContainerScreen == null)) {
 			activeReplayedKind = desiredScreen;
 			if (desiredScreen.isEmpty()) {
@@ -477,14 +486,14 @@ public final class ReplayGuiController {
 		return capturedContainerScreen;
 	}
 
-	private static Screen createReplayedScreen(MinecraftClient client, String kind, String chatDraft) {
+	private static Screen createReplayedScreen(Minecraft client, String kind, String chatDraft) {
 		if ("creative".equals(kind)) {
 			try {
-				if (client.player != null && client.player.networkHandler != null) {
-					return new CreativeInventoryScreen(
+				if (client.player != null && client.player.connection != null) {
+					return new CreativeModeInventoryScreen(
 							client.player,
-							client.player.networkHandler.getEnabledFeatures(),
-							client.options.getOperatorItemsTab().getValue());
+							client.player.connection.enabledFeatures(),
+							client.options.operatorItemsTab().get());
 				}
 			} catch (Throwable ignored) {
 				// Fallback to survival inventory screen if creative features are unavailable
@@ -498,8 +507,12 @@ public final class ReplayGuiController {
 			return new ChatScreen(chatDraft == null ? "" : chatDraft, false);
 		}
 		if ("death".equals(kind)) {
-			boolean hardcore = client.world != null && client.world.getLevelProperties().isHardcore();
-			return new DeathScreen(net.minecraft.text.Text.empty(), hardcore, client.player);
+			boolean hardcore = client.level != null && client.level.getLevelData().isHardcore();
+			//? if >=1.21.11 {
+			return new DeathScreen(net.minecraft.network.chat.Component.empty(), hardcore, client.player);
+			//? } else {
+			/*return new DeathScreen(net.minecraft.network.chat.Component.empty(), hardcore);*/
+			//? }
 		}
 		if ("container".equals(kind) && capturedContainerScreen != null) {
 			return capturedContainerScreen;
@@ -508,10 +521,10 @@ public final class ReplayGuiController {
 	}
 
 	private static void syncChatField(ChatScreen chat, String latestChatDraft) {
-		TextFieldWidget field = ((ChatScreenAccessor) chat).moment$getChatField();
-		if (field != null && !latestChatDraft.equals(field.getText())) {
-			field.setText(latestChatDraft);
-			field.setCursorToEnd(false);
+		EditBox field = ((ChatScreenAccessor) chat).moment$getChatField();
+		if (field != null && !latestChatDraft.equals(field.getValue())) {
+			field.setValue(latestChatDraft);
+			field.moveCursorToEnd(false);
 		}
 	}
 
@@ -519,8 +532,13 @@ public final class ReplayGuiController {
 	 * Renders the currently open recorded screen (Inventory, Creative, Chest/Container, or Chat input)
 	 * clipped cleanly inside {@link ReplayEditorScreen}'s 3D viewport when spectating 1st-person POV.
 	 */
+	//? if >=26.1 {
+	/*public static void renderEmbeddedInEditor(
+			GuiGraphicsExtractor context, Minecraft client, int vpX, int vpY, int vpW, int vpH, float deltaTicks) {*/
+	//? } else {
 	public static void renderEmbeddedInEditor(
-			DrawContext context, MinecraftClient client, int vpX, int vpY, int vpW, int vpH, float deltaTicks) {
+			GuiGraphics context, Minecraft client, int vpX, int vpY, int vpW, int vpH, float deltaTicks) {
+	//? }
 		if (!shouldRenderEmbeddedInEditor(client) || vpW < 64 || vpH < 64) {
 			return;
 		}
@@ -530,7 +548,11 @@ public final class ReplayGuiController {
 		}
 		if (embedded.width != vpW || embedded.height != vpH) {
 			try {
+				//? if >=1.21.11 {
 				embedded.init(vpW, vpH);
+				//? } else {
+				/*embedded.init(client, vpW, vpH);*/
+				//? }
 				if (embedded instanceof ChatScreen chat && trackedChatDraft != null) {
 					syncChatField(chat, trackedChatDraft);
 				}
@@ -541,18 +563,26 @@ public final class ReplayGuiController {
 		int mx = hasReplayCursor ? scaledCursorX(vpW) : vpW / 2;
 		int my = hasReplayCursor ? scaledCursorY(vpH) : vpH / 2;
 		context.enableScissor(vpX, vpY, vpX + vpW, vpY + vpH);
-		context.getMatrices().pushMatrix();
-		context.getMatrices().translate(vpX, vpY);
+		context.pose().pushMatrix();
+		context.pose().translate(vpX, vpY);
 		try {
+			//? if >=26.4 {
+			/*embedded.extractBackground(context);
+			embedded.extractRenderState(context);*/
+			//? } else if >=26.1 {
+			/*embedded.extractBackground(context, mx, my, deltaTicks);
+			embedded.extractRenderState(context, mx, my, deltaTicks);*/
+			//? } else {
 			embedded.renderBackground(context, mx, my, deltaTicks);
 			embedded.render(context, mx, my, deltaTicks);
+			//? }
 			if (hasReplayCursor) {
 				drawCursorAt(context, mx, my);
 			}
 		} catch (Throwable ignored) {
 			// Never disrupt Studio UI rendering if a container screen requires live server state
 		} finally {
-			context.getMatrices().popMatrix();
+			context.pose().popMatrix();
 			context.disableScissor();
 		}
 	}
@@ -561,7 +591,7 @@ public final class ReplayGuiController {
 	 * Routes viewer playback/navigation hotkeys while a read-only replayed GUI screen is open in Watch mode
 	 * so ESC/M/V/Space/J/O/F10 always remain responsive without letting the viewer edit the replayed screen.
 	 */
-	public static void handleReplayedScreenKey(MinecraftClient client, int keyCode) {
+	public static void handleReplayedScreenKey(Minecraft client, int keyCode) {
 		if (client == null || !ReplayManager.isActive() || ReplayExporter.isExporting()) {
 			return;
 		}
@@ -569,19 +599,19 @@ public final class ReplayGuiController {
 		if (playback == null) {
 			return;
 		}
-		switch (keyCode) {
-			case GLFW.GLFW_KEY_ESCAPE -> client.setScreen(new GameMenuScreen(true));
-			case GLFW.GLFW_KEY_M -> MomentClient.openStudioEditor(client);
-			case GLFW.GLFW_KEY_V -> {
-				ReplayCameraController.toggleSpectatePov(client);
-				MomentHud.pushToast("Camera Mode", ReplayCameraController.mode().fallback(), 0xFF3B82F6);
-			}
-			case GLFW.GLFW_KEY_SPACE, GLFW.GLFW_KEY_J -> playback.togglePaused();
-			case GLFW.GLFW_KEY_O -> MomentClient.cycleReplaySpeed(playback);
-			case GLFW.GLFW_KEY_F10 -> client.setScreen(new ReplayListScreen(null));
-			default -> {
-				// Swallow all other gameplay/GUI keys so replayed screens remain strictly read-only.
-			}
+		if (keyCode == InputConstants.KEY_ESCAPE) {
+			VersionCompat.setScreen(client, new PauseScreen(true));
+		} else if (keyCode == InputConstants.KEY_M) {
+			MomentClient.openStudioEditor(client);
+		} else if (keyCode == InputConstants.KEY_V) {
+			ReplayCameraController.toggleSpectatePov(client);
+			MomentHud.pushToast("Camera Mode", ReplayCameraController.mode().fallback(), 0xFF3B82F6);
+		} else if (keyCode == InputConstants.KEY_SPACE || keyCode == InputConstants.KEY_J) {
+			playback.togglePaused();
+		} else if (keyCode == InputConstants.KEY_O) {
+			MomentClient.cycleReplaySpeed(playback);
+		} else if (keyCode == InputConstants.KEY_F10) {
+			VersionCompat.setScreen(client, new ReplayListScreen(null));
 		}
 	}
 
@@ -601,17 +631,17 @@ public final class ReplayGuiController {
 		return best;
 	}
 
-	private static void applySlotClick(MinecraftClient client, MomentFormat.ClientEvent evt) {
+	private static void applySlotClick(Minecraft client, MomentFormat.ClientEvent evt) {
 		if (client.player == null) {
 			return;
 		}
 		int targetSyncId = parseSyncId(evt.text());
-		ScreenHandler handler;
+		AbstractContainerMenu handler;
 		if (targetSyncId == 0) {
-			handler = client.player.playerScreenHandler;
-		} else if (client.player.currentScreenHandler != null
-				&& client.player.currentScreenHandler.syncId == targetSyncId) {
-			handler = client.player.currentScreenHandler;
+			handler = client.player.inventoryMenu;
+		} else if (client.player.containerMenu != null
+				&& client.player.containerMenu.containerId == targetSyncId) {
+			handler = client.player.containerMenu;
 		} else {
 			return;
 		}
@@ -619,10 +649,14 @@ public final class ReplayGuiController {
 			return;
 		}
 		try {
-			SlotActionType[] types = SlotActionType.values();
+			//? if >=26.1 {
+			/*ContainerInput[] types = ContainerInput.values();*/
+			//? } else {
+			ClickType[] types = ClickType.values();
+			//? }
 			int typeIdx = Math.max(0, Math.min(types.length - 1, Math.round(evt.floatB())));
 			int button = Math.round(evt.floatA());
-			handler.onSlotClick(evt.intArg(), button, types[typeIdx], client.player);
+			handler.clicked(evt.intArg(), button, types[typeIdx], client.player);
 		} catch (Throwable ignored) {
 			// Guard against mismatched container syncIds across seeks/cuts
 		}
@@ -640,16 +674,24 @@ public final class ReplayGuiController {
 	}
 
 	/** Draws a crisp pointer cursor on top of replayed GUI screens. */
-	public static void renderRecordedCursor(DrawContext context) {
+	//? if >=26.1 {
+	/*public static void renderRecordedCursor(GuiGraphicsExtractor context) {*/
+	//? } else {
+	public static void renderRecordedCursor(GuiGraphics context) {
+	//? }
 		if (!hasReplayCursor) {
 			return;
 		}
-		int x = Math.round(replayCursorX * context.getScaledWindowWidth());
-		int y = Math.round(replayCursorY * context.getScaledWindowHeight());
+		int x = Math.round(replayCursorX * context.guiWidth());
+		int y = Math.round(replayCursorY * context.guiHeight());
 		drawCursorAt(context, x, y);
 	}
 
-	private static void drawCursorAt(DrawContext context, int x, int y) {
+	//? if >=26.1 {
+	/*private static void drawCursorAt(GuiGraphicsExtractor context, int x, int y) {*/
+	//? } else {
+	private static void drawCursorAt(GuiGraphics context, int x, int y) {
+	//? }
 		int[] widths = {1, 2, 3, 4, 5, 6, 7, 4, 2, 2};
 		for (int dy = 0; dy < widths.length; dy++) {
 			int w = widths[dy];
@@ -663,7 +705,7 @@ public final class ReplayGuiController {
 
 	private static String classifyScreen(Screen screen) {
 		if (screen == null
-				|| screen instanceof GameMenuScreen
+				|| screen instanceof PauseScreen
 				|| screen instanceof TitleScreen
 				|| screen instanceof LevelLoadingScreen
 				|| screen instanceof DisconnectedScreen) {
@@ -673,7 +715,7 @@ public final class ReplayGuiController {
 		if (pkg.startsWith("net.minex.moment")) {
 			return "";
 		}
-		if (screen instanceof CreativeInventoryScreen) {
+		if (screen instanceof CreativeModeInventoryScreen) {
 			return "creative";
 		}
 		if (screen instanceof InventoryScreen) {
@@ -685,7 +727,7 @@ public final class ReplayGuiController {
 		if (screen instanceof DeathScreen) {
 			return "death";
 		}
-		if (screen instanceof HandledScreen<?>) {
+		if (screen instanceof AbstractContainerScreen<?>) {
 			return "container";
 		}
 		return "other";

@@ -1,11 +1,12 @@
 package net.minex.moment.client.export;
 
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.screen.GameMenuScreen;
-import net.minecraft.client.gui.screen.TitleScreen;
-import net.minecraft.client.sound.SoundInstance;
-import net.minecraft.text.Text;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.PauseScreen;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.resources.sounds.SoundInstance;
+import net.minecraft.network.chat.Component;
+import net.minex.moment.client.compat.VersionCompat;
 import net.minex.moment.client.replay.ReplayFiles;
 import net.minex.moment.client.replay.ReplayGuiController;
 import net.minex.moment.client.replay.ReplayManager;
@@ -57,7 +58,7 @@ public final class ReplayExporter {
 	private static volatile float steppingTickDelta;
 	private static volatile float steppingDynamicDelta = 1.0f;
 
-	private final MinecraftClient client;
+	private final Minecraft client;
 	private final Thread renderThread;
 	private final boolean previewRender;
 	private final String ffmpegExecutable;
@@ -117,7 +118,7 @@ public final class ReplayExporter {
 	private long lastPresentNanos;
 
 	private ReplayExporter(
-			MinecraftClient client,
+			Minecraft client,
 			String ffmpeg,
 			Path primaryReplayFile,
 			Path initialClipFile,
@@ -161,9 +162,9 @@ public final class ReplayExporter {
 		this.visualTimeBaseNanos = System.nanoTime();
 		this.visualTimeOffsetMs = 0.0;
 
-		this.hudWasHidden = client.options.hudHidden;
-		this.vsyncWasEnabled = client.options.getEnableVsync().getValue();
-		this.previousMaxFps = client.options.getMaxFps().getValue();
+		this.hudWasHidden = VersionCompat.isHudHidden(client);
+		this.vsyncWasEnabled = client.options.enableVsync().get();
+		this.previousMaxFps = client.options.framerateLimit().get();
 		this.pauseOnLostFocusWasEnabled = client.options.pauseOnLostFocus;
 
 		Files.createDirectories(output.getParent());
@@ -213,12 +214,12 @@ public final class ReplayExporter {
 	}
 
 	/** Starts an export with default settings (60 fps, window resolution, MP4). Returns output path or null. */
-	public static Path start(MinecraftClient client, Path replayFile) {
+	public static Path start(Minecraft client, Path replayFile) {
 		return start(client, replayFile, ExportSettings.defaults());
 	}
 
 	/** Starts a deterministic offline export of {@code replayFile} using {@code settings}. */
-	public static Path start(MinecraftClient client, Path replayFile, ExportSettings settings) {
+	public static Path start(Minecraft client, Path replayFile, ExportSettings settings) {
 		if (active != null || replayFile == null || client == null) {
 			return null;
 		}
@@ -226,13 +227,13 @@ public final class ReplayExporter {
 		ExportSettings cfg = settings == null ? ExportSettings.defaults() : settings.sanitized();
 		String ffmpeg = FfmpegManager.locate();
 		if (ffmpeg == null) {
-			message(client, Text.translatable("moment.export.no_ffmpeg"));
+			message(client, Component.translatable("moment.export.no_ffmpeg"));
 			return null;
 		}
-		int fbWidth = client.getWindow().getFramebufferWidth();
-		int fbHeight = client.getWindow().getFramebufferHeight();
+		int fbWidth = client.getWindow().getWidth();
+		int fbHeight = client.getWindow().getHeight();
 		if (fbWidth <= 0 || fbHeight <= 0) {
-			message(client, Text.translatable("moment.export.failed", "empty framebuffer"));
+			message(client, Component.translatable("moment.export.failed", "empty framebuffer"));
 			return null;
 		}
 
@@ -264,10 +265,10 @@ public final class ReplayExporter {
 					summary.clipStartMs(), summary.clipEndMs(), cfg, proj, encoder, effects, audio);
 			active = exporter;
 
-			client.options.hudHidden = !shouldShowHudInExport();
-			client.options.getEnableVsync().setValue(false);
-			client.getWindow().setVsync(false);
-			client.options.getMaxFps().setValue(260);
+			VersionCompat.setHudHidden(client, !shouldShowHudInExport());
+			client.options.enableVsync().set(false);
+			VersionCompat.setVsync(client, false);
+			client.options.framerateLimit().set(260);
 			client.options.pauseOnLostFocus = false;
 
 			long initialSeekMs = exportSegments.isEmpty() ? cfg.inMs() : exportSegments.get(0).startMs();
@@ -275,7 +276,7 @@ public final class ReplayExporter {
 			return output;
 		} catch (IOException e) {
 			LOGGER.error("could not start ffmpeg for {}", output, e);
-			message(client, Text.translatable("moment.export.failed",
+			message(client, Component.translatable("moment.export.failed",
 					e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
 			return null;
 		}
@@ -465,7 +466,7 @@ public final class ReplayExporter {
 		return active == null ? null : active.output;
 	}
 
-	public static void cancel(MinecraftClient client) {
+	public static void cancel(Minecraft client) {
 		ReplayExporter exporter = active;
 		if (exporter != null) {
 			exporter.cancelled = true;
@@ -483,11 +484,11 @@ public final class ReplayExporter {
 	 * Captures a sound into the offline game-audio mixer during export and returns {@code true}
 	 * to mute live OpenAL playback while rendering.
 	 */
-	public static boolean onSoundPlayed(MinecraftClient client, SoundInstance sound) {
+	public static boolean onSoundPlayed(Minecraft client, SoundInstance sound) {
 		return onSoundPlayed(client, sound, 0);
 	}
 
-	public static boolean onSoundPlayed(MinecraftClient client, SoundInstance sound, int delayTicks) {
+	public static boolean onSoundPlayed(Minecraft client, SoundInstance sound, int delayTicks) {
 		ReplayExporter exporter = active;
 		if (exporter == null) {
 			return false;
@@ -496,7 +497,7 @@ public final class ReplayExporter {
 		return true;
 	}
 
-	private void handleSoundPlayed(MinecraftClient client, SoundInstance sound, int delayTicks) {
+	private void handleSoundPlayed(Minecraft client, SoundInstance sound, int delayTicks) {
 		if (audioMixer == null || !steppingFrame || armed || warmingUp || seekingCutGap
 				|| finishing || cancelled || sound == null) {
 			return;
@@ -507,7 +508,7 @@ public final class ReplayExporter {
 	}
 
 	/** Called at the start of {@code MinecraftClient.render(Z)V} before RenderTickCounter advances. */
-	public static void onRenderStart(MinecraftClient client) {
+	public static void onRenderStart(Minecraft client) {
 		ReplayExporter exporter = active;
 		if (exporter != null) {
 			exporter.beginFrame(client);
@@ -525,7 +526,7 @@ public final class ReplayExporter {
 	}
 
 	/** Called from {@code GameRenderer.render} immediately after world + post-effects render, before GUI/HUD. */
-	public static void onWorldRendered(MinecraftClient client) {
+	public static void onWorldRendered(Minecraft client) {
 		ReplayExporter exporter = active;
 		if (exporter != null) {
 			exporter.captureWorldFrame(client);
@@ -533,7 +534,7 @@ public final class ReplayExporter {
 	}
 
 	/** Called at the tail of {@code MinecraftClient.render(Z)V}. */
-	public static void onRenderEnd(MinecraftClient client) {
+	public static void onRenderEnd(Minecraft client) {
 		steppingFrame = false;
 		ReplayExporter exporter = active;
 		if (exporter != null) {
@@ -542,7 +543,7 @@ public final class ReplayExporter {
 		}
 	}
 
-	private void beginFrame(MinecraftClient client) {
+	private void beginFrame(Minecraft client) {
 		steppingFrame = false;
 		visualTimeWindow = false;
 		worldCapturedThisFrame = false;
@@ -581,9 +582,9 @@ public final class ReplayExporter {
 				finish(false);
 				return;
 			}
-			if (client.world == null || client.player == null
-					|| screenBlocking || client.getOverlay() != null) {
-				if (client.getOverlay() == null && !(client.currentScreen instanceof GameMenuScreen)) {
+			if (client.level == null || client.player == null
+					|| screenBlocking || VersionCompat.overlay(client) != null) {
+				if (VersionCompat.overlay(client) == null && !(VersionCompat.screen(client) instanceof PauseScreen)) {
 					long nowMs = System.currentTimeMillis();
 					if (nowMs - lastArmedPumpMs >= 50L) {
 						lastArmedPumpMs = nowMs;
@@ -617,11 +618,11 @@ public final class ReplayExporter {
 					: Math.max(0L, settings.inMs());
 			currentTimeMs = Math.max(segStart, playback.currentTimeMs());
 			visualTimeMs = Math.max(0.0, currentTimeMs);
-			client.options.hudHidden = !shouldShowHudInExport();
+			VersionCompat.setHudHidden(client, !shouldShowHudInExport());
 		}
 
 		if (warmingUp) {
-			if (screenBlocking || client.world == null || client.player == null || client.getOverlay() != null) {
+			if (screenBlocking || client.level == null || client.player == null || VersionCompat.overlay(client) != null) {
 				return;
 			}
 			try {
@@ -636,7 +637,7 @@ public final class ReplayExporter {
 				return;
 			}
 
-			boolean chunkLoaded = client.world.getChunkManager().isChunkLoaded(
+			boolean chunkLoaded = client.level.getChunkSource().hasChunk(
 					client.player.getBlockX() >> 4, client.player.getBlockZ() >> 4);
 			long warmupElapsed = System.currentTimeMillis() - warmupStartedAt;
 			if ((chunkLoaded && warmupFrames >= WARMUP_MIN_FRAMES) || warmupElapsed >= WARMUP_TIMEOUT_MS) {
@@ -651,7 +652,7 @@ public final class ReplayExporter {
 			return;
 		}
 
-		if (awaitingPostArmTick || screenBlocking || client.getOverlay() != null) {
+		if (awaitingPostArmTick || screenBlocking || VersionCompat.overlay(client) != null) {
 			return;
 		}
 
@@ -717,7 +718,7 @@ public final class ReplayExporter {
 		}
 	}
 
-	private boolean computePresentThisFrame(MinecraftClient client) {
+	private boolean computePresentThisFrame(Minecraft client) {
 		if (previewRender || finishing || cancelled || armed || warmingUp || isScreenBlocking(client)) {
 			return true;
 		}
@@ -729,10 +730,10 @@ public final class ReplayExporter {
 		return false;
 	}
 
-	private void captureWorldFrame(MinecraftClient client) {
+	private void captureWorldFrame(Minecraft client) {
 		visualTimeWindow = false;
 		if (!steppingFrame || finishing || cancelled || isScreenBlocking(client)
-				|| client.world == null || client.getOverlay() != null) {
+				|| client.level == null || VersionCompat.overlay(client) != null) {
 			return;
 		}
 		if (warmingUp) {
@@ -740,7 +741,7 @@ public final class ReplayExporter {
 			return;
 		}
 		try {
-			readback.capture(client.getFramebuffer(), this::enqueueFrame);
+			readback.capture(VersionCompat.mainRenderTarget(client), this::enqueueFrame);
 			worldCapturedThisFrame = true;
 			framesRendered++;
 			double renderFps = settings.fps() * (double) blurSamples;
@@ -755,7 +756,7 @@ public final class ReplayExporter {
 		}
 	}
 
-	private void endFrame(MinecraftClient client) {
+	private void endFrame(Minecraft client) {
 		if (finishing) {
 			return;
 		}
@@ -788,8 +789,9 @@ public final class ReplayExporter {
 		return a.toAbsolutePath().normalize().equals(b.toAbsolutePath().normalize());
 	}
 
-	private static boolean isScreenBlocking(MinecraftClient client) {
-		return client.currentScreen != null && !ReplayGuiController.isReplayedScreen(client.currentScreen);
+	private static boolean isScreenBlocking(Minecraft client) {
+		var screen = VersionCompat.screen(client);
+		return screen != null && !ReplayGuiController.isReplayedScreen(screen);
 	}
 
 	private double activeSegmentSpeed() {
@@ -983,7 +985,7 @@ public final class ReplayExporter {
 			deleteQuietly(gameAudioWav);
 			deleteQuietly(output);
 			deleteQuietly(logFile);
-			message(client, Text.translatable("moment.export.cancelled"));
+			message(client, Component.translatable("moment.export.cancelled"));
 			return;
 		}
 
@@ -995,7 +997,7 @@ public final class ReplayExporter {
 			String tail = writeFailureLog(exit);
 			String reason = failure != null ? failure : (tail.isEmpty() ? "ffmpeg exit " + exit : tail);
 			LOGGER.error("export failed ({}): {}", exit, reason);
-			message(client, Text.translatable("moment.export.failed", reason));
+			message(client, Component.translatable("moment.export.failed", reason));
 			return;
 		}
 
@@ -1008,17 +1010,17 @@ public final class ReplayExporter {
 				String tail = writeFailureLog(-1);
 				String reason = tail.isEmpty() ? muxFailure : muxFailure + ": " + tail;
 				LOGGER.error("audio mux failed: {}", reason);
-				message(client, Text.translatable("moment.export.failed", reason));
+				message(client, Component.translatable("moment.export.failed", reason));
 				return;
 			}
 		}
 
 		deleteQuietly(logFile);
-		message(client, Text.translatable("moment.export.done", output.getFileName().toString(),
+		message(client, Component.translatable("moment.export.done", output.getFileName().toString(),
 				String.format(Locale.ROOT, "%.1f", videoSeconds)));
 
 		if (shouldShowCompletionScreen()) {
-			client.setScreen(new ExportCompleteScreen(
+			VersionCompat.setScreen(client, new ExportCompleteScreen(
 					new TitleScreen(), output, framesWritten, videoSeconds, elapsedMs, resolvedEncoder));
 		}
 	}
@@ -1102,17 +1104,17 @@ public final class ReplayExporter {
 		steppingFrame = false;
 		visualTimeWindow = false;
 		presentThisFrame = true;
-		client.options.hudHidden = hudWasHidden;
-		client.options.getEnableVsync().setValue(vsyncWasEnabled);
-		client.getWindow().setVsync(vsyncWasEnabled);
-		client.options.getMaxFps().setValue(previousMaxFps);
+		VersionCompat.setHudHidden(client, hudWasHidden);
+		client.options.enableVsync().set(vsyncWasEnabled);
+		VersionCompat.setVsync(client, vsyncWasEnabled);
+		client.options.framerateLimit().set(previousMaxFps);
 		client.options.pauseOnLostFocus = pauseOnLostFocusWasEnabled;
 		ReplayPlayback playback = ReplayManager.active();
 		if (playback != null) {
 			playback.setExternalClock(false);
 		}
 		ReplayManager.stopPlayback(client);
-		client.updateWindowTitle();
+		client.updateTitle();
 	}
 
 	private static boolean shouldShowCompletionScreen() {
@@ -1158,11 +1160,11 @@ public final class ReplayExporter {
 		}
 	}
 
-	private static void message(MinecraftClient client, Text text) {
-		if (isRunning() || client == null || client.inGameHud == null) {
+	private static void message(Minecraft client, Component text) {
+		if (isRunning() || client == null || client.gui == null) {
 			return;
 		}
-		client.inGameHud.getChatHud().addMessage(Text.literal("[Moment] ").append(text));
+		VersionCompat.addChatMessage(client, Component.literal("[Moment] ").append(text));
 	}
 
 	private static Path outputFor(Path replayFile, String container) {

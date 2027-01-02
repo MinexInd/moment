@@ -6,14 +6,19 @@ import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImString;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.option.CloudRenderMode;
-import net.minecraft.client.option.GraphicsMode;
-import net.minecraft.particle.ParticlesMode;
-import net.minecraft.resource.ResourcePackProfile;
-import net.minecraft.resource.ResourcePackSource;
-import net.minecraft.text.Text;
+import net.minecraft.client.CloudStatus;
+//? if >=1.21.11 {
+import net.minecraft.client.GraphicsPreset;
+//? } else {
+/*import net.minecraft.client.GraphicsStatus;*/
+//? }
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ParticleStatus;
+import net.minecraft.server.packs.repository.Pack;
+import net.minecraft.server.packs.repository.PackSource;
+import net.minex.moment.client.compat.VersionCompat;
 import net.minex.moment.client.imgui.ImGuiBackend;
 import net.minex.moment.client.imgui.ImGuiIcons;
 import net.minex.moment.client.imgui.ImGuiScreen;
@@ -42,7 +47,7 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 	private final ImString filterBuf = new ImString(128);
 	private int leftTabIndex;
 	private float leftSplitRatio = 0.45f;
-	private List<ResourcePackProfile> cachedPacks;
+	private List<Pack> cachedPacks;
 	private final String initialShaderPack;
 	private boolean saved;
 	private boolean shaderPreviewed;
@@ -56,7 +61,7 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 	}
 
 	public RenderSettingsScreen(Screen parent, Path file, String replayId, long keyframeAtMs, ReplayProject project) {
-		super(Text.translatable("moment.render.title"));
+		super(Component.translatable("moment.render.title"));
 		this.parent = parent;
 		this.file = file;
 		this.replayId = replayId;
@@ -72,13 +77,13 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 	}
 
 	private void livePreviewNonShader() {
-		if (!ReplayManager.isActive() || this.client == null) {
+		if (!ReplayManager.isActive() || this.minecraft == null) {
 			return;
 		}
 		RenderProfile preview = profile.copyOptions();
 		preview.shaderPack = null;
 		preview.resourcePacks = null;
-		RenderProfiles.applyState(this.client, preview);
+		RenderProfiles.applyState(this.minecraft, preview);
 	}
 
 	private void previewShaderNow() {
@@ -116,12 +121,12 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 		saved = true;
 		if (keyframeMode) {
 			RenderProfiles.saveKeyframe(replayId, keyframeAtMs, profile);
-			ReplayManager.refreshKeyframes(this.client);
+			ReplayManager.refreshKeyframes(this.minecraft);
 			return;
 		}
 		RenderProfiles.save(replayId, profile);
 		if (ReplayManager.isActive()) {
-			ReplayManager.refreshKeyframes(this.client);
+			ReplayManager.refreshKeyframes(this.minecraft);
 		}
 	}
 
@@ -142,17 +147,17 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 		profile.weather = null;
 		profile.hideHudInFreecam = null;
 		RenderProfiles.save(replayId, profile);
-		if (ReplayManager.isActive() && this.client != null) {
+		if (ReplayManager.isActive() && this.minecraft != null) {
 			RenderProfiles.Snapshot baseline = ReplayManager.baselineRenderSnapshot();
 			if (baseline != null) {
-				RenderProfiles.restore(this.client, baseline);
+				RenderProfiles.restore(this.minecraft, baseline);
 			}
-			ReplayManager.refreshKeyframes(this.client);
+			ReplayManager.refreshKeyframes(this.minecraft);
 		}
 	}
 
 	@Override
-	public void close() {
+	public void onClose() {
 		if (!saved && shaderPreviewed && ReplayManager.isActive()) {
 			String revertPack = initialShaderPack;
 			ImGuiBackend.runAfterFrame(() -> {
@@ -166,18 +171,18 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 				}
 			});
 		}
-		if (this.client != null) {
-			this.client.setScreen(parent);
+		if (this.minecraft != null) {
+			VersionCompat.setScreen(this.minecraft, parent);
 		}
 	}
 
 	@Override
-	public void buildImGui(MinecraftClient client) {
+	public void buildImGui(Minecraft client) {
 		if (cachedPacks == null) {
-			cachedPacks = client.getResourcePackManager().getProfiles().stream()
-					.filter(pack -> !pack.isPinned())
-					.filter(pack -> pack.getSource() == ResourcePackSource.NONE)
-					.sorted(Comparator.comparing(pack -> pack.getDisplayName().getString(), String.CASE_INSENSITIVE_ORDER))
+			cachedPacks = client.getResourcePackRepository().getAvailablePacks().stream()
+					.filter(pack -> !pack.isFixedPosition())
+					.filter(pack -> pack.getPackSource() == PackSource.DEFAULT)
+					.sorted(Comparator.comparing(pack -> pack.getTitle().getString(), String.CASE_INSENSITIVE_ORDER))
 					.toList();
 		}
 
@@ -268,7 +273,7 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 		ImGui.popStyleColor();
 		ImGui.popStyleVar();
 		if (closeClicked) {
-			close();
+			onClose();
 		}
 	}
 
@@ -343,14 +348,14 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 		}
 	}
 
-	private void drawPacksList(MinecraftClient client, String query) {
+	private void drawPacksList(Minecraft client, String query) {
 		ImGui.pushStyleColor(ImGuiCol.ChildBg, ImGuiTheme.BG_CARD);
 		if (ImGui.beginChild("##pack_list", 0.0f, Math.max(80.0f, ImGui.getContentRegionAvailY() - 6.0f), false)) {
 			if (cachedPacks == null || cachedPacks.isEmpty()) {
 				ImGui.textColored(ImGuiTheme.TEXT_MUTED, "No external resource packs found.");
 			} else {
-				for (ResourcePackProfile pack : cachedPacks) {
-					String name = pack.getDisplayName().getString();
+				for (Pack pack : cachedPacks) {
+					String name = pack.getTitle().getString();
 					if (!query.isEmpty() && !name.toLowerCase(Locale.ROOT).contains(query)) {
 						continue;
 					}
@@ -398,13 +403,13 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 		ImGui.popStyleColor();
 	}
 
-	private void drawVisualsPane(MinecraftClient client) {
+	private void drawVisualsPane(Minecraft client) {
 		ImGuiTheme.sectionTitle("sliders", "Visuals & Environment");
 		ImGui.spacing();
 
 		if (ImGuiTheme.beginPropertyTable("##render_props")) {
 			ImGuiTheme.propertyRowLabel("FOV");
-			int[] fov = {profile.fov == null ? client.options.getFov().getValue() : profile.fov};
+			int[] fov = {profile.fov == null ? client.options.fov().get() : profile.fov};
 			if (ImGuiTheme.thinSliderInt("##fov", fov, 30, 120, -1.0f)) {
 				profile.fov = fov[0];
 				livePreviewNonShader();
@@ -412,7 +417,7 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 			ImGuiTheme.tooltip(fov[0] + " deg");
 
 			ImGuiTheme.propertyRowLabel("Distance");
-			int[] rd = {profile.renderDistance == null ? client.options.getViewDistance().getValue() : profile.renderDistance};
+			int[] rd = {profile.renderDistance == null ? client.options.renderDistance().get() : profile.renderDistance};
 			if (ImGuiTheme.thinSliderInt("##rd", rd, 2, 32, -1.0f)) {
 				profile.renderDistance = rd[0];
 				livePreviewNonShader();
@@ -420,7 +425,7 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 			ImGuiTheme.tooltip(rd[0] + " chunks");
 
 			ImGuiTheme.propertyRowLabel("Brightness");
-			int[] gamma = {(int) Math.round((profile.gamma == null ? client.options.getGamma().getValue() : profile.gamma) * 100.0)};
+			int[] gamma = {(int) Math.round((profile.gamma == null ? client.options.gamma().get() : profile.gamma) * 100.0)};
 			if (ImGuiTheme.thinSliderInt("##gamma", gamma, 0, 100, -1.0f)) {
 				profile.gamma = gamma[0] / 100.0;
 				livePreviewNonShader();
@@ -449,20 +454,32 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 			}
 
 			ImGuiTheme.propertyRowLabel("Graphics");
-			String curGfx = profile.graphics == null ? client.options.getPreset().getValue().name() : profile.graphics;
+			//? if >=1.21.11 {
+			String curGfx = profile.graphics == null ? client.options.graphicsPreset().get().name() : profile.graphics;
 			if (ImGuiTheme.beginModernCombo("##gfx", ReplayEditorScreen.formatTitleCase(curGfx), -1.0f)) {
-				for (GraphicsMode gm : GraphicsMode.values()) {
+				for (GraphicsPreset gm : GraphicsPreset.values()) {
 					if (ImGui.selectable(ReplayEditorScreen.formatTitleCase(gm.name()), gm.name().equals(curGfx))) {
 						profile.graphics = gm.name();
 					}
 				}
 				ImGuiTheme.endModernCombo();
 			}
+			//? } else {
+			/*String curGfx = profile.graphics == null ? client.options.graphicsMode().get().name() : profile.graphics;
+			if (ImGuiTheme.beginModernCombo("##gfx", ReplayEditorScreen.formatTitleCase(curGfx), -1.0f)) {
+				for (GraphicsStatus gm : GraphicsStatus.values()) {
+					if (ImGui.selectable(ReplayEditorScreen.formatTitleCase(gm.name()), gm.name().equals(curGfx))) {
+						profile.graphics = gm.name();
+					}
+				}
+				ImGuiTheme.endModernCombo();
+			}*/
+			//? }
 
 			ImGuiTheme.propertyRowLabel("Particles");
-			String curPart = profile.particles == null ? client.options.getParticles().getValue().name() : profile.particles;
+			String curPart = profile.particles == null ? client.options.particles().get().name() : profile.particles;
 			if (ImGuiTheme.beginModernCombo("##particles", ReplayEditorScreen.formatTitleCase(curPart), -1.0f)) {
-				for (ParticlesMode pm : ParticlesMode.values()) {
+				for (ParticleStatus pm : ParticleStatus.values()) {
 					if (ImGui.selectable(ReplayEditorScreen.formatTitleCase(pm.name()), pm.name().equals(curPart))) {
 						profile.particles = pm.name();
 					}
@@ -471,9 +488,9 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 			}
 
 			ImGuiTheme.propertyRowLabel("Clouds");
-			String curClouds = profile.clouds == null ? client.options.getCloudRenderMode().getValue().name() : profile.clouds;
+			String curClouds = profile.clouds == null ? client.options.cloudStatus().get().name() : profile.clouds;
 			if (ImGuiTheme.beginModernCombo("##clouds", ReplayEditorScreen.formatTitleCase(curClouds), -1.0f)) {
-				for (CloudRenderMode cm : CloudRenderMode.values()) {
+				for (CloudStatus cm : CloudStatus.values()) {
 					if (ImGui.selectable(ReplayEditorScreen.formatTitleCase(cm.name()), cm.name().equals(curClouds))) {
 						profile.clouds = cm.name();
 					}
@@ -484,30 +501,30 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 		}
 
 		ImGui.spacing();
-		boolean ao = profile.smoothLighting == null ? client.options.getAo().getValue() : profile.smoothLighting;
+		boolean ao = profile.smoothLighting == null ? client.options.ambientOcclusion().get() : profile.smoothLighting;
 		boolean nextAo = ImGuiTheme.miniSwitch("##ao", "Smooth Lighting", ao);
 		if (nextAo != ao) {
 			profile.smoothLighting = nextAo;
 		}
-		boolean bob = profile.bobbing == null ? client.options.getBobView().getValue() : profile.bobbing;
+		boolean bob = profile.bobbing == null ? client.options.bobView().get() : profile.bobbing;
 		boolean nextBob = ImGuiTheme.miniSwitch("##bob", "View Bobbing", bob);
 		if (nextBob != bob) {
 			profile.bobbing = nextBob;
 		}
 	}
 
-	private void drawFooterButtons(MinecraftClient client, float avail) {
+	private void drawFooterButtons(Minecraft client, float avail) {
 		float gap = 8.0f;
 		float bh = 30.0f;
 		if (keyframeMode) {
 			float bw = (avail - gap) * 0.5f;
 			if (ImGuiTheme.chromeButton("##rf_savekf", null, "Save Keyframe", bw, bh, ImGuiTheme.ButtonKind.PRIMARY)) {
 				save();
-				close();
+				onClose();
 			}
 			ImGui.sameLine(0.0f, gap);
 			if (ImGuiTheme.chromeButton("##rf_back", null, "Back", bw, bh, ImGuiTheme.ButtonKind.SUBTLE)) {
-				close();
+				onClose();
 			}
 			return;
 		}
@@ -517,7 +534,7 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 			float wBack = avail - wApply - wReset - gap * 2.0f;
 			if (ImGuiTheme.chromeButton("##rf_apply", null, "Apply", wApply, bh, ImGuiTheme.ButtonKind.PRIMARY)) {
 				save();
-				close();
+				onClose();
 			}
 			ImGui.sameLine(0.0f, gap);
 			if (ImGuiTheme.chromeButton("##rf_reset", null, "Reset", wReset, bh, ImGuiTheme.ButtonKind.DANGER)) {
@@ -525,7 +542,7 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 			}
 			ImGui.sameLine(0.0f, gap);
 			if (ImGuiTheme.chromeButton("##rf_back", null, "Back", wBack, bh, ImGuiTheme.ButtonKind.SUBTLE)) {
-				close();
+				onClose();
 			}
 			return;
 		}
@@ -536,7 +553,7 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 		if (ImGuiTheme.chromeButton("##rf_play", "play", "Save & Edit", wPlay, bh, ImGuiTheme.ButtonKind.PRIMARY)) {
 			save();
 			ImGuiBackend.runAfterFrame(() -> {
-				client.setScreen(null);
+				VersionCompat.setScreen(client, null);
 				if (project != null) {
 					ReplayManager.playProject(client, project);
 				} else {
@@ -547,7 +564,7 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 		ImGui.sameLine(0.0f, gap);
 		if (ImGuiTheme.chromeButton("##rf_save", null, "Save", wSave, bh, ImGuiTheme.ButtonKind.SUBTLE)) {
 			save();
-			close();
+			onClose();
 		}
 		ImGui.sameLine(0.0f, gap);
 		if (ImGuiTheme.chromeButton("##rf_reset", null, "Reset", wReset, bh, ImGuiTheme.ButtonKind.DANGER)) {
@@ -555,7 +572,7 @@ public final class RenderSettingsScreen extends ImGuiScreen {
 		}
 		ImGui.sameLine(0.0f, gap);
 		if (ImGuiTheme.chromeButton("##rf_back", null, "Back", wBack, bh, ImGuiTheme.ButtonKind.SUBTLE)) {
-			close();
+			onClose();
 		}
 	}
 }

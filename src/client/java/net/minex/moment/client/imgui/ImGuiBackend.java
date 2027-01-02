@@ -6,12 +6,16 @@ import imgui.ImFontConfig;
 import imgui.ImGui;
 import imgui.ImGuiIO;
 import imgui.flag.ImGuiConfigFlags;
+//? if >=26.3 {
+/*import com.mojang.blaze3d.platform.InputConstants;
+import imgui.flag.ImGuiKey;
+import org.lwjgl.sdl.SDLMouse;
+import org.lwjgl.sdl.SDLVideo;
+import org.lwjgl.system.MemoryStack;
+import java.nio.FloatBuffer;*/
+//? } else {
 import imgui.gl3.ImGuiImplGl3;
 import imgui.glfw.ImGuiImplGlfw;
-import imgui.internal.ImGuiContext;
-import net.minecraft.client.MinecraftClient;
-import net.minex.moment.client.export.ExportProgressOverlay;
-import net.minex.moment.client.export.ReplayExporter;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.glfw.GLFWCharCallback;
 import org.lwjgl.glfw.GLFWCursorEnterCallback;
@@ -20,6 +24,13 @@ import org.lwjgl.glfw.GLFWKeyCallback;
 import org.lwjgl.glfw.GLFWMouseButtonCallback;
 import org.lwjgl.glfw.GLFWScrollCallback;
 import org.lwjgl.glfw.GLFWWindowFocusCallback;
+//? }
+import imgui.internal.ImGuiContext;
+import net.minecraft.client.Minecraft;
+import net.minex.moment.client.export.ExportProgressOverlay;
+import net.minex.moment.client.compat.VersionCompat;
+import net.minex.moment.client.export.ReplayExporter;
+//? if <26.3 {
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL14;
@@ -27,6 +38,7 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL33;
+//? }
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -43,20 +55,29 @@ public final class ImGuiBackend {
 	public static final float FONT_SIZE_MONO = 13.5f;
 
 	private static ImGuiContext momentContext;
+	//? if <26.3 {
 	private static ImGuiImplGlfw implGlfw;
 	private static ImGuiImplGl3 implGl3;
+	//? } else {
+	/*private static long lastFrameNanos;
+	private static ImGuiRenderPearlRenderer renderPearlRenderer;
+	private static String unsupportedReason;*/
+	//? }
 	private static boolean initialized;
 	private static boolean initFailed;
 	private static long boundWindow;
 	private static boolean wasActiveLastFrame;
 	private static boolean wasInputActiveLastFrame;
 	private static boolean inFrame;
+	//? if <26.3 {
 	private static boolean callbacksInstalled;
+	//? }
 	private static volatile int renderErrorCount;
 	private static final double[] CURSOR_X_BUF = new double[1];
 	private static final double[] CURSOR_Y_BUF = new double[1];
 	private static final List<Runnable> POST_FRAME_ACTIONS = new ArrayList<>();
 
+	//? if <26.3 {
 	private static GLFWWindowFocusCallback prevWindowFocus;
 	private static GLFWCursorEnterCallback prevCursorEnter;
 	private static GLFWCursorPosCallback prevCursorPos;
@@ -64,6 +85,7 @@ public final class ImGuiBackend {
 	private static GLFWScrollCallback prevScroll;
 	private static GLFWKeyCallback prevKey;
 	private static GLFWCharCallback prevChar;
+	//? }
 
 	private static ImFont fontRegular;
 	private static ImFont fontMedium;
@@ -123,20 +145,27 @@ public final class ImGuiBackend {
 	}
 
 	private static boolean isAcceptingInput() {
-		MinecraftClient client = MinecraftClient.getInstance();
+		Minecraft client = Minecraft.getInstance();
+		//? if >=26.3 {
+		/*return initialized
+				&& momentContext != null
+				&& client != null
+				&& VersionCompat.screen(client) instanceof ImGuiScreen;*/
+		//? } else {
 		return initialized
 				&& momentContext != null
 				&& implGlfw != null
 				&& client != null
-				&& client.currentScreen instanceof ImGuiScreen;
+				&& VersionCompat.screen(client) instanceof ImGuiScreen;
+		//? }
 	}
 
 	public static boolean isActive() {
-		MinecraftClient client = MinecraftClient.getInstance();
+		Minecraft client = Minecraft.getInstance();
 		if (client == null) {
 			return false;
 		}
-		return client.currentScreen instanceof ImGuiScreen
+		return VersionCompat.screen(client) instanceof ImGuiScreen
 				|| (ReplayExporter.isExporting() && ReplayExporter.shouldPresentFrame());
 	}
 
@@ -196,11 +225,19 @@ public final class ImGuiBackend {
 		}
 	}
 
-	private static boolean ensureInitialized(MinecraftClient client) {
+	public static String unsupportedReason() {
+		//? if >=26.3 {
+		/*return unsupportedReason;*/
+		//? } else {
+		return null;
+		//? }
+	}
+
+	private static boolean ensureInitialized(Minecraft client) {
 		if (initFailed) {
 			return false;
 		}
-		long window = client.getWindow().getHandle();
+		long window = client.getWindow().handle();
 		if (initialized && boundWindow == window) {
 			return true;
 		}
@@ -208,6 +245,7 @@ public final class ImGuiBackend {
 			shutdown();
 		}
 		ImGuiContext prev = ImGui.getCurrentContext();
+		long destroyedPtr = 0L;
 		try {
 			momentContext = ImGui.createContext();
 			ImGui.setCurrentContext(momentContext);
@@ -219,12 +257,18 @@ public final class ImGuiBackend {
 			loadFonts(io.getFonts());
 			ImGuiTheme.apply();
 
+			//? if >=26.3 {
+			/*renderPearlRenderer = new ImGuiRenderPearlRenderer();
+			renderPearlRenderer.init();
+			lastFrameNanos = System.nanoTime();*/
+			//? } else {
 			implGlfw = new ImGuiImplGlfw();
 			// Register gated wrappers instead of auto-installed callbacks so gameplay events do not flood ImGui.
 			implGlfw.init(window, false);
 			installGatedCallbacks(window);
 			implGl3 = new ImGuiImplGl3();
 			implGl3.init("#version 150");
+			//? }
 
 			boundWindow = window;
 			initialized = true;
@@ -232,6 +276,15 @@ public final class ImGuiBackend {
 			return true;
 		} catch (Throwable t) {
 			initFailed = true;
+			//? if >=26.3 {
+			/*unsupportedReason = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+			try {
+				if (renderPearlRenderer != null) renderPearlRenderer.shutdown();
+			} catch (Throwable ignored) {
+				LOGGER.debug("ImGui RenderPearl cleanup failed after init error");
+			}
+			renderPearlRenderer = null;*/
+			//? } else {
 			try {
 				if (implGl3 != null) implGl3.shutdown();
 			} catch (Throwable ignored) {
@@ -243,18 +296,24 @@ public final class ImGuiBackend {
 			} catch (Throwable ignored) {
 				LOGGER.debug("ImGui GLFW cleanup failed after init error");
 			}
+			implGl3 = null;
+			implGlfw = null;
+			//? }
 			try {
-				if (momentContext != null) ImGui.destroyContext(momentContext);
+				if (momentContext != null) {
+					destroyedPtr = momentContext.ptr;
+					ImGui.destroyContext(momentContext);
+				}
 			} catch (Throwable ignored) {
 				LOGGER.debug("ImGui context cleanup failed after init error");
 			}
-			implGl3 = null;
-			implGlfw = null;
 			momentContext = null;
 			LOGGER.error("failed to initialize ImGui backend", t);
 			return false;
 		} finally {
-			restoreContext(prev);
+			if (prev != null && prev.ptr != 0L && prev.ptr != destroyedPtr) {
+				restoreContext(prev);
+			}
 		}
 	}
 
@@ -304,14 +363,14 @@ public final class ImGuiBackend {
 		if (inFrame) {
 			return;
 		}
-		MinecraftClient client = MinecraftClient.getInstance();
-		if (client == null || client.getWindow() == null || client.getWindow().getHandle() != windowHandle) {
+		Minecraft client = Minecraft.getInstance();
+		if (client == null || client.getWindow() == null || client.getWindow().handle() != windowHandle) {
 			return;
 		}
-		if (client.getWindow().hasZeroWidthOrHeight()) {
+		if (VersionCompat.isWindowMinimized(client)) {
 			return;
 		}
-		ImGuiScreen activeScreen = client.currentScreen instanceof ImGuiScreen s ? s : null;
+		ImGuiScreen activeScreen = VersionCompat.screen(client) instanceof ImGuiScreen s ? s : null;
 		boolean showExportOverlay = ReplayExporter.isExporting()
 				&& ReplayExporter.shouldPresentFrame()
 				&& activeScreen == null;
@@ -324,7 +383,9 @@ public final class ImGuiBackend {
 		if (activeScreen == null && !showExportOverlay) {
 			if (wasActiveLastFrame) {
 				wasActiveLastFrame = false;
+				//? if <26.3 {
 				GLFW.glfwSetCursor(windowHandle, 0L);
+				//? }
 			}
 			return;
 		}
@@ -335,7 +396,9 @@ public final class ImGuiBackend {
 
 		ImGuiContext prevContext = ImGui.getCurrentContext();
 		ImGui.setCurrentContext(momentContext);
+		//? if <26.3 {
 		GlStateGuard state = GlStateGuard.capture();
+		//? }
 		inFrame = true;
 		boolean frameStarted = false;
 		boolean frameEnded = false;
@@ -344,13 +407,17 @@ public final class ImGuiBackend {
 				syncInputStateOnActivate(windowHandle);
 				wasInputActiveLastFrame = true;
 			}
-			int fbW = client.getWindow().getFramebufferWidth();
-			int fbH = client.getWindow().getFramebufferHeight();
+			int fbW = client.getWindow().getWidth();
+			int fbH = client.getWindow().getHeight();
+			//? if >=26.3 {
+			/*updateSdlFrameState(client, windowHandle, fbW, fbH);*/
+			//? } else {
 			GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
 			GL11.glViewport(0, 0, fbW, fbH);
 
 			implGl3.newFrame();
 			implGlfw.newFrame();
+			//? }
 			ImGui.newFrame();
 			frameStarted = true;
 
@@ -373,7 +440,11 @@ public final class ImGuiBackend {
 
 			ImGui.render();
 			frameEnded = true;
+			//? if >=26.3 {
+			/*renderPearlRenderer.renderDrawData(client, ImGui.getDrawData());*/
+			//? } else {
 			implGl3.renderDrawData(ImGui.getDrawData());
+			//? }
 		} catch (Throwable t) {
 			renderErrorCount++;
 			LOGGER.error("ImGui render failed", t);
@@ -386,7 +457,9 @@ public final class ImGuiBackend {
 			}
 		} finally {
 			inFrame = false;
+			//? if <26.3 {
 			state.restore();
+			//? }
 			restoreContext(prevContext);
 		}
 
@@ -408,10 +481,16 @@ public final class ImGuiBackend {
 			return;
 		}
 		ImGuiContext prev = ImGui.getCurrentContext();
+		long destroyedPtr = momentContext == null ? 0L : momentContext.ptr;
 		try {
 			if (momentContext != null) {
 				ImGui.setCurrentContext(momentContext);
 			}
+			//? if >=26.3 {
+			/*if (renderPearlRenderer != null) {
+				renderPearlRenderer.shutdown();
+			}*/
+			//? } else {
 			if (implGl3 != null) {
 				implGl3.shutdown();
 			}
@@ -419,18 +498,25 @@ public final class ImGuiBackend {
 			if (implGlfw != null) {
 				implGlfw.shutdown();
 			}
+			//? }
 			if (momentContext != null) {
 				ImGui.destroyContext(momentContext);
 			}
 		} catch (Throwable t) {
 			LOGGER.warn("error shutting down ImGui backend: {}", t.toString());
 		} finally {
-			if (prev != null && prev.ptr != 0L && prev != momentContext) {
+			// ImGui.getCurrentContext wraps the pointer in a new object; compare ptr so we never restore a freed context.
+			if (prev != null && prev.ptr != 0L && prev.ptr != destroyedPtr) {
 				ImGui.setCurrentContext(prev);
 			}
 			momentContext = null;
+			//? if >=26.3 {
+			/*renderPearlRenderer = null;
+			unsupportedReason = null;*/
+			//? } else {
 			implGl3 = null;
 			implGlfw = null;
+			//? }
 			fontRegular = null;
 			fontMedium = null;
 			fontSemiBold = null;
@@ -449,6 +535,154 @@ public final class ImGuiBackend {
 		}
 	}
 
+	//? if >=26.3 {
+	/*private static void updateSdlFrameState(Minecraft client, long windowHandle, int fbW, int fbH) {
+		ImGuiIO io = ImGui.getIO();
+		int winW = Math.max(1, client.getWindow().getScreenWidth());
+		int winH = Math.max(1, client.getWindow().getScreenHeight());
+		io.setDisplaySize(winW, winH);
+		io.setDisplayFramebufferScale((float) Math.max(1, fbW) / winW, (float) Math.max(1, fbH) / winH);
+		long now = System.nanoTime();
+		float dt = lastFrameNanos == 0L ? (1.0f / 60.0f) : (now - lastFrameNanos) / 1_000_000_000.0f;
+		lastFrameNanos = now;
+		io.setDeltaTime(Math.clamp(dt, 0.0001f, 0.1f));
+		boolean focused = (SDLVideo.SDL_GetWindowFlags(windowHandle) & SDLVideo.SDL_WINDOW_INPUT_FOCUS) != 0L;
+		io.addFocusEvent(focused);
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			FloatBuffer mx = stack.mallocFloat(1);
+			FloatBuffer my = stack.mallocFloat(1);
+			SDLMouse.SDL_GetMouseState(mx, my);
+			io.addMousePosEvent(mx.get(0), my.get(0));
+		}
+	}
+
+	public static void onSdlMouseButton(int button, int action) {
+		if (!isAcceptingInput()) {
+			return;
+		}
+		int imBtn = switch (button) {
+			case InputConstants.MOUSE_BUTTON_LEFT -> 0;
+			case InputConstants.MOUSE_BUTTON_RIGHT -> 1;
+			case InputConstants.MOUSE_BUTTON_MIDDLE -> 2;
+			case InputConstants.MOUSE_BUTTON_4 -> 3;
+			case InputConstants.MOUSE_BUTTON_5 -> 4;
+			default -> -1;
+		};
+		if (imBtn < 0) {
+			return;
+		}
+		ImGuiContext prev = ImGui.getCurrentContext();
+		ImGui.setCurrentContext(momentContext);
+		try {
+			ImGui.getIO().addMouseButtonEvent(imBtn, action != InputConstants.RELEASE);
+		} finally {
+			restoreContext(prev);
+		}
+	}
+
+	public static void onSdlScroll(double xoff, double yoff) {
+		if (!isAcceptingInput()) {
+			return;
+		}
+		ImGuiContext prev = ImGui.getCurrentContext();
+		ImGui.setCurrentContext(momentContext);
+		try {
+			ImGui.getIO().addMouseWheelEvent((float) xoff, (float) yoff);
+		} finally {
+			restoreContext(prev);
+		}
+	}
+
+	public static void onSdlKey(int key, int action, int mods) {
+		if (!isAcceptingInput()) {
+			return;
+		}
+		ImGuiContext prev = ImGui.getCurrentContext();
+		ImGui.setCurrentContext(momentContext);
+		try {
+			ImGuiIO io = ImGui.getIO();
+			io.addKeyEvent(ImGuiKey.ReservedForModCtrl, (mods & InputConstants.MOD_CONTROL) != 0);
+			io.addKeyEvent(ImGuiKey.ReservedForModShift, (mods & InputConstants.MOD_SHIFT) != 0);
+			io.addKeyEvent(ImGuiKey.ReservedForModAlt, (mods & InputConstants.MOD_ALT) != 0);
+			io.addKeyEvent(ImGuiKey.ReservedForModSuper, (mods & InputConstants.MOD_SUPER) != 0);
+			int imKey = mapInputKeyToImGuiKey(key);
+			if (imKey != ImGuiKey.None) {
+				io.addKeyEvent(imKey, action != InputConstants.RELEASE);
+			}
+		} finally {
+			restoreContext(prev);
+		}
+	}
+
+	public static void onSdlChar(int codepoint) {
+		if (!isAcceptingInput() || codepoint <= 0) {
+			return;
+		}
+		ImGuiContext prev = ImGui.getCurrentContext();
+		ImGui.setCurrentContext(momentContext);
+		try {
+			ImGui.getIO().addInputCharacter(codepoint);
+		} finally {
+			restoreContext(prev);
+		}
+	}
+
+	private static int mapInputKeyToImGuiKey(int key) {
+		if (key == InputConstants.KEY_TAB) return ImGuiKey.Tab;
+		if (key == InputConstants.KEY_LEFT) return ImGuiKey.LeftArrow;
+		if (key == InputConstants.KEY_RIGHT) return ImGuiKey.RightArrow;
+		if (key == InputConstants.KEY_UP) return ImGuiKey.UpArrow;
+		if (key == InputConstants.KEY_DOWN) return ImGuiKey.DownArrow;
+		if (key == InputConstants.KEY_PAGEUP) return ImGuiKey.PageUp;
+		if (key == InputConstants.KEY_PAGEDOWN) return ImGuiKey.PageDown;
+		if (key == InputConstants.KEY_HOME) return ImGuiKey.Home;
+		if (key == InputConstants.KEY_END) return ImGuiKey.End;
+		if (key == InputConstants.KEY_INSERT) return ImGuiKey.Insert;
+		if (key == InputConstants.KEY_DELETE) return ImGuiKey.Delete;
+		if (key == InputConstants.KEY_BACKSPACE) return ImGuiKey.Backspace;
+		if (key == InputConstants.KEY_SPACE) return ImGuiKey.Space;
+		if (key == InputConstants.KEY_RETURN) return ImGuiKey.Enter;
+		if (key == InputConstants.KEY_ESCAPE) return ImGuiKey.Escape;
+		if (key == InputConstants.KEY_A) return ImGuiKey.A;
+		if (key == InputConstants.KEY_C) return ImGuiKey.C;
+		if (key == InputConstants.KEY_V) return ImGuiKey.V;
+		if (key == InputConstants.KEY_X) return ImGuiKey.X;
+		if (key == InputConstants.KEY_Y) return ImGuiKey.Y;
+		if (key == InputConstants.KEY_Z) return ImGuiKey.Z;
+		return ImGuiKey.None;
+	}
+
+	private static void clearQueuedInput() {
+		if (!initialized || momentContext == null) {
+			return;
+		}
+		ImGuiContext prev = ImGui.getCurrentContext();
+		ImGui.setCurrentContext(momentContext);
+		try {
+			ImGuiIO io = ImGui.getIO();
+			io.clearEventsQueue();
+			io.clearInputKeys();
+			io.clearInputMouse();
+		} finally {
+			restoreContext(prev);
+		}
+	}
+
+	private static void syncInputStateOnActivate(long windowHandle) {
+		ImGuiIO io = ImGui.getIO();
+		io.clearEventsQueue();
+		io.clearInputKeys();
+		io.clearInputMouse();
+		boolean focused = (SDLVideo.SDL_GetWindowFlags(windowHandle) & SDLVideo.SDL_WINDOW_INPUT_FOCUS) != 0L;
+		io.addFocusEvent(focused);
+		try (MemoryStack stack = MemoryStack.stackPush()) {
+			FloatBuffer mx = stack.mallocFloat(1);
+			FloatBuffer my = stack.mallocFloat(1);
+			SDLMouse.SDL_GetMouseState(mx, my);
+			io.addMousePosEvent(mx.get(0), my.get(0));
+		}
+	}*/
+	//? } else {
 	private static void installGatedCallbacks(long window) {
 		prevWindowFocus = GLFW.glfwSetWindowFocusCallback(window, ImGuiBackend::onWindowFocus);
 		prevCursorEnter = GLFW.glfwSetCursorEnterCallback(window, ImGuiBackend::onCursorEnter);
@@ -627,7 +861,9 @@ public final class ImGuiBackend {
 			restoreContext(prev);
 		}
 	}
+	//? }
 
+	//? if <26.3 {
 	// Isolates ImGui GL3 state mutations from Blaze3D, Sodium, and Iris.
 	private static final class GlStateGuard {
 		private final int lastProgram;
@@ -722,4 +958,5 @@ public final class ImGuiBackend {
 			}
 		}
 	}
+	//? }
 }

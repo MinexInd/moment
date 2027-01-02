@@ -3,7 +3,7 @@
 	"id": "moment",
 	"version": "${version}",
 	"name": "Moment",
-	"description": "Lightweight client-side gameplay recorder, Dear ImGui replay studio, and offline FFmpeg video exporter for Fabric 1.21.11.",
+	"description": "Client side mod to record and edit gameplay.",
 	"authors": [
 		"MinexInd"
 	],
@@ -29,8 +29,8 @@
 	],
 	"depends": {
 		"fabricloader": ">=0.19.5",
-		"minecraft": "~1.21.11",
-		"java": ">=21",
+		"minecraft": "${minecraft_range}",
+		"java": ">=${java_version}",
 		"fabric-api": "*"
 	}
 }

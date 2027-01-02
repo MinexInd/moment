@@ -5,10 +5,10 @@ import imgui.ImGui;
 import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiWindowFlags;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.text.Text;
-import net.minecraft.util.Util;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+import net.minex.moment.client.compat.VersionCompat;
 import net.minex.moment.client.imgui.ImGuiBackend;
 import net.minex.moment.client.imgui.ImGuiIcons;
 import net.minex.moment.client.imgui.ImGuiScreen;
@@ -36,7 +36,7 @@ public final class ExportCompleteScreen extends ImGuiScreen {
 			long elapsedMs,
 			String encoderId
 	) {
-		super(Text.translatableWithFallback("moment.export.complete.title", "Export Complete"));
+		super(Component.translatableWithFallback("moment.export.complete.title", "Export Complete"));
 		this.parent = parent;
 		this.outputFile = outputFile;
 		this.totalFrames = totalFrames;
@@ -58,14 +58,14 @@ public final class ExportCompleteScreen extends ImGuiScreen {
 	}
 
 	@Override
-	public void close() {
-		if (this.client != null) {
-			this.client.setScreen(parent);
+	public void onClose() {
+		if (this.minecraft != null) {
+			VersionCompat.setScreen(this.minecraft, parent);
 		}
 	}
 
 	@Override
-	public void buildImGui(MinecraftClient client) {
+	public void buildImGui(Minecraft client) {
 		float dw = ImGui.getIO().getDisplaySizeX();
 		float dh = ImGui.getIO().getDisplaySizeY();
 		ImDrawList bg = ImGui.getBackgroundDrawList();
@@ -133,25 +133,25 @@ public final class ExportCompleteScreen extends ImGuiScreen {
 			ImGui.setCursorPos(pad, winH - 42.0f);
 			if (ImGuiTheme.chromeButton("##ec_dir", "folder", "Open Folder", bw, 30.0f, ImGuiTheme.ButtonKind.SUBTLE)) {
 				if (outputFile != null && outputFile.getParent() != null) {
-					Util.getOperatingSystem().open(outputFile.getParent().toFile());
+					VersionCompat.openPath(outputFile.getParent());
 				}
 			}
 			ImGui.sameLine(0.0f, gap);
 			if (ImGuiTheme.chromeButton("##ec_vid", "play", "Open Video", bw, 30.0f, ImGuiTheme.ButtonKind.SUBTLE)) {
 				if (outputFile != null && Files.isRegularFile(outputFile)) {
-					Util.getOperatingSystem().open(outputFile.toFile());
+					VersionCompat.openPath(outputFile);
 				}
 			}
 			ImGui.sameLine(0.0f, gap);
 			if (ImGuiTheme.chromeButton("##ec_done", null, "Done", bw, 30.0f, ImGuiTheme.ButtonKind.PRIMARY)) {
-				close();
+				onClose();
 			}
 		}
 		ImGui.end();
 		ImGui.popStyleColor();
 		ImGui.popStyleVar();
 		if (closeClicked) {
-			close();
+			onClose();
 		}
 	}
 

@@ -1,22 +1,26 @@
 package net.minex.moment.client.replay;
 
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.network.ClientPlayerLikeState;
-import net.minecraft.client.option.Perspective;
-import net.minecraft.client.sound.PositionedSoundInstance;
-import net.minecraft.client.sound.SoundInstance;
-import net.minecraft.client.sound.TickableSoundInstance;
-import net.minecraft.component.DataComponentTypes;
-import net.minecraft.component.type.ConsumableComponent;
-import net.minecraft.entity.EntityPose;
-import net.minecraft.entity.LimbAnimator;
-import net.minecraft.entity.mob.ElytraFlightController;
-import net.minecraft.item.ItemStack;
-import net.minecraft.sound.SoundCategory;
-import net.minecraft.util.Hand;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.math.MathHelper;
-import net.minecraft.util.math.Vec3d;
+import net.minecraft.client.CameraType;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.entity.ClientAvatarState;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.client.resources.sounds.SoundInstance;
+import net.minecraft.client.resources.sounds.TickableSoundInstance;
+import net.minecraft.core.component.DataComponents;
+//? if >=1.21.11 {
+import net.minecraft.resources.Identifier;
+//? } else {
+/*import net.minecraft.resources.ResourceLocation;*/
+//? }
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.ElytraAnimationState;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.WalkAnimationState;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.Consumable;
+import net.minecraft.world.phys.Vec3;
 import net.minex.moment.capture.ClientboundCapture;
 import net.minex.moment.client.export.ReplayExporter;
 import net.minex.moment.client.mixin.ClientPlayerLikeStateAccessor;
@@ -39,8 +43,8 @@ import java.util.Locale;
  */
 public final class ReplayPlayerController {
 	private static final Logger LOGGER = LoggerFactory.getLogger("moment");
-	private static final EntityPose[] ENTITY_POSES = EntityPose.values();
-	private static final SoundCategory[] SOUND_CATEGORIES = SoundCategory.values();
+	private static final Pose[] ENTITY_POSES = Pose.values();
+	private static final SoundSource[] SOUND_CATEGORIES = SoundSource.values();
 	private static final long STEADY_SAMPLE_NANOS = 8_000_000L;  // 125 Hz while moving or turning
 	private static final long FAST_TURN_NANOS = 4_000_000L;    // 250 Hz on fast flicks
 	private static final long HEARTBEAT_NANOS = 250_000_000L;  // 4 Hz when idle
@@ -91,7 +95,7 @@ public final class ReplayPlayerController {
 	private static int lastSoundEventIdx = -1;
 	private static int lastSampleIndex = -1;
 	private static boolean soundCursorInitialized;
-	private static Vec3d legacyPinPos;
+	private static Vec3 legacyPinPos;
 	private static double replayTicksSinceAttack = 40.0;
 	private static float lastReplayEquipMain = 1.0f;
 	private static boolean prevEquipDropping;
@@ -107,7 +111,11 @@ public final class ReplayPlayerController {
 	// Capture-time local sound dedup
 	private static final long CAPTURE_SOUND_DEDUP_NANOS = 25_000_000L;
 	private static final double LOCAL_SOUND_MAX_DIST_SQ = 36.0; // 6 blocks from local player
+	//? if >=1.21.11 {
 	private static Identifier lastRecordedSoundId;
+	//? } else {
+	/*private static ResourceLocation lastRecordedSoundId;*/
+	//? }
 	private static long lastRecordedSoundNanos;
 
 	// Live replay sound storm / duplicate guard (zero-allocation ring buffer)
@@ -120,7 +128,11 @@ public final class ReplayPlayerController {
 	private static final long REPLAY_BURST_WINDOW_MS = 50L;
 	private static final int REPLAY_MAX_BURST_NORMAL = 12;
 	private static final int REPLAY_MAX_BURST_FAST = 6;
+	//? if >=1.21.11 {
 	private static final Identifier[] recentSoundIds = new Identifier[SOUND_RING_SIZE];
+	//? } else {
+	/*private static final ResourceLocation[] recentSoundIds = new ResourceLocation[SOUND_RING_SIZE];*/
+	//? }
 	private static final double[] recentSoundX = new double[SOUND_RING_SIZE];
 	private static final double[] recentSoundY = new double[SOUND_RING_SIZE];
 	private static final double[] recentSoundZ = new double[SOUND_RING_SIZE];
@@ -165,15 +177,15 @@ public final class ReplayPlayerController {
 		return S2C_SOUND_DEPTH.get() > 0;
 	}
 
-	public static boolean isReplayPlayerLimbAnimator(LimbAnimator anim) {
+	public static boolean isReplayPlayerLimbAnimator(WalkAnimationState anim) {
 		if (!usingRecordedLimbs || anim == null || !ReplayManager.isActive()) {
 			return false;
 		}
-		MinecraftClient client = MinecraftClient.getInstance();
-		return client != null && client.player != null && client.player.limbAnimator == anim;
+		Minecraft client = Minecraft.getInstance();
+		return client != null && client.player != null && client.player.walkAnimation == anim;
 	}
 
-	public static void onReplayStart(MinecraftClient client) {
+	public static void onReplayStart(Minecraft client) {
 		lastAppliedAbsMs = -1.0;
 		lastReplayStepMs = -1.0;
 		hasPrevAnimPos = false;
@@ -204,7 +216,7 @@ public final class ReplayPlayerController {
 		lastSampleIndex = -1;
 	}
 
-	public static void onLiveHandSwing(Hand hand) {
+	public static void onLiveHandSwing(InteractionHand hand) {
 		if (ReplayManager.isActive() || ClientboundCapture.active() == null) {
 			return;
 		}
@@ -214,16 +226,16 @@ public final class ReplayPlayerController {
 		pendingSwingHook = true;
 		ClientboundCapture.recordClientEvent(
 				MomentFormat.EVT_HAND_SWING,
-				hand == Hand.OFF_HAND ? 1 : 0,
+				hand == InteractionHand.OFF_HAND ? 1 : 0,
 				0.0f, 0.0f, "");
 	}
 
 	// sample at td=0 to match post-tick render lerp start (lastPos) and avoid backward sawtooth
-	public static void captureTickPose(MinecraftClient client) {
+	public static void captureTickPose(Minecraft client) {
 		captureLivePose(client, 0.0f, true);
 	}
 
-	public static void onReplayStop(MinecraftClient client) {
+	public static void onReplayStop(Minecraft client) {
 		lastAppliedAbsMs = -1.0;
 		lastReplayStepMs = -1.0;
 		hasPrevAnimPos = false;
@@ -248,7 +260,7 @@ public final class ReplayPlayerController {
 		pendingSeekReset = false;
 		resetSoundGuard();
 		if (client != null && client.player != null) {
-			client.player.noClip = false;
+			client.player.noPhysics = false;
 			client.player.setNoGravity(false);
 		}
 	}
@@ -306,7 +318,11 @@ public final class ReplayPlayerController {
 		if (sound == null) {
 			return false;
 		}
-		Identifier id = sound.getId();
+		//? if >=1.21.11 {
+		Identifier id = sound.getIdentifier();
+		//? } else {
+		/*ResourceLocation id = sound.getLocation();*/
+		//? }
 		if (id == null) {
 			return false;
 		}
@@ -318,7 +334,11 @@ public final class ReplayPlayerController {
 
 	/** Pure-argument overload for deterministic unit testing of replay sound deduplication & throttling. */
 	public static boolean shouldAllowReplaySound(
+			//? if >=1.21.11 {
 			Identifier id, double x, double y, double z, boolean relative, long nowMs, float speed) {
+			//? } else {
+			/*ResourceLocation id, double x, double y, double z, boolean relative, long nowMs, float speed) {*/
+			//? }
 		if (id == null) {
 			return false;
 		}
@@ -329,7 +349,11 @@ public final class ReplayPlayerController {
 		int burstCount = 0;
 
 		for (int i = 0; i < SOUND_RING_SIZE; i++) {
+			//? if >=1.21.11 {
 			Identifier prevId = recentSoundIds[i];
+			//? } else {
+			/*ResourceLocation prevId = recentSoundIds[i];*/
+			//? }
 			if (prevId == null) {
 				continue;
 			}
@@ -376,10 +400,14 @@ public final class ReplayPlayerController {
 				|| ClientboundCapture.active() == null) {
 			return;
 		}
-		if (sound.isRepeatable() || sound instanceof TickableSoundInstance) {
+		if (sound.isLooping() || sound instanceof TickableSoundInstance) {
 			return;
 		}
-		Identifier id = sound.getId();
+		//? if >=1.21.11 {
+		Identifier id = sound.getIdentifier();
+		//? } else {
+		/*ResourceLocation id = sound.getLocation();*/
+		//? }
 		if (id == null) {
 			return;
 		}
@@ -387,13 +415,13 @@ public final class ReplayPlayerController {
 		if (!isAllowedLocalSoundPath(path)) {
 			return;
 		}
-		SoundCategory cat = sound.getCategory() != null ? sound.getCategory() : SoundCategory.PLAYERS;
-		if (cat != SoundCategory.PLAYERS && cat != SoundCategory.BLOCKS && cat != SoundCategory.UI
-				&& !(cat == SoundCategory.MASTER && path.startsWith("ui.button"))) {
+		SoundSource cat = sound.getSource() != null ? sound.getSource() : SoundSource.PLAYERS;
+		if (cat != SoundSource.PLAYERS && cat != SoundSource.BLOCKS && cat != SoundSource.UI
+				&& !(cat == SoundSource.MASTER && path.startsWith("ui.button"))) {
 			return;
 		}
-		MinecraftClient client = MinecraftClient.getInstance();
-		if (cat != SoundCategory.UI && !sound.isRelative() && client != null && client.player != null) {
+		Minecraft client = Minecraft.getInstance();
+		if (cat != SoundSource.UI && !sound.isRelative() && client != null && client.player != null) {
 			double dx = sound.getX() - client.player.getX();
 			double dy = sound.getY() - client.player.getY();
 			double dz = sound.getZ() - client.player.getZ();
@@ -406,7 +434,13 @@ public final class ReplayPlayerController {
 			return;
 		}
 		if (sound.getSound() == null && client != null && client.getSoundManager() != null) {
-			sound.getSoundSet(client.getSoundManager());
+			//? if >=26.4 {
+			/*sound.resolveAndSelectSound(client.getSoundManager());*/
+			//? } else if >=26.3 {
+			/*sound.getOrResolve(client.getSoundManager());*/
+			//? } else {
+			sound.resolve(client.getSoundManager());
+			//? }
 		}
 		if (sound.getSound() == null) {
 			return;
@@ -423,25 +457,25 @@ public final class ReplayPlayerController {
 				text);
 	}
 
-	public static void captureFrame(MinecraftClient client) {
+	public static void captureFrame(Minecraft client) {
 		captureLivePose(client);
 	}
 
-	public static void captureFrame(MinecraftClient client, float tickDelta) {
+	public static void captureFrame(Minecraft client, float tickDelta) {
 		captureLivePose(client, tickDelta, false);
 	}
 
 	/** Captures lerped local player pose & real vanilla animation state during live gameplay. */
-	public static void captureLivePose(MinecraftClient client) {
-		float td = client != null && client.getRenderTickCounter() != null
-				? client.getRenderTickCounter().getTickProgress(false)
+	public static void captureLivePose(Minecraft client) {
+		float td = client != null && client.getDeltaTracker() != null
+				? client.getDeltaTracker().getGameTimeDeltaPartialTick(false)
 				: 1.0f;
 		captureLivePose(client, td, false);
 	}
 
-	private static void captureLivePose(MinecraftClient client, float tickDelta, boolean fromTick) {
-		if (ReplayManager.isActive() || client == null || client.player == null || client.world == null) {
-			if (client == null || client.world == null) {
+	private static void captureLivePose(Minecraft client, float tickDelta, boolean fromTick) {
+		if (ReplayManager.isActive() || client == null || client.player == null || client.level == null) {
+			if (client == null || client.level == null) {
 				prevCaptureSwinging = false;
 				prevCaptureSwingTicks = 0;
 				pendingSwingHook = false;
@@ -461,18 +495,24 @@ public final class ReplayPlayerController {
 		int poseOrdinal = player.getPose().ordinal();
 
 		int flags = 0;
-		if (player.isOnGround()) flags |= MomentFormat.FLAG_ON_GROUND;
+		if (player.onGround()) flags |= MomentFormat.FLAG_ON_GROUND;
 		if (player.isSprinting()) flags |= MomentFormat.FLAG_SPRINTING;
-		if (player.isSneaking()) flags |= MomentFormat.FLAG_SNEAKING;
-		if (player.isGliding()) flags |= MomentFormat.FLAG_GLIDING;
+		if (player.isShiftKeyDown()) flags |= MomentFormat.FLAG_SNEAKING;
+		if (player.isFallFlying()) flags |= MomentFormat.FLAG_GLIDING;
 		if (player.isSwimming()) flags |= MomentFormat.FLAG_SWIMMING;
 		if (player.isUsingItem()) flags |= MomentFormat.FLAG_USING_ITEM;
-		if (player.getActiveHand() == Hand.OFF_HAND) flags |= MomentFormat.FLAG_ACTIVE_OFFHAND;
-		if (player.isTouchingWater()) flags |= MomentFormat.FLAG_IN_WATER;
-		if (player.handSwinging) flags |= MomentFormat.FLAG_HAND_SWINGING;
-		if (player.preferredHand == Hand.OFF_HAND) flags |= MomentFormat.FLAG_SWING_OFFHAND;
+		if (player.getUsedItemHand() == InteractionHand.OFF_HAND) flags |= MomentFormat.FLAG_ACTIVE_OFFHAND;
+		if (player.isInWater()) flags |= MomentFormat.FLAG_IN_WATER;
+		//? if >=26.3 {
+		/*if (player.isSwinging()) flags |= MomentFormat.FLAG_HAND_SWINGING;
+		var curSwing = player.getCurrentSwing();
+		if (curSwing != null && curSwing.hand() == InteractionHand.OFF_HAND) flags |= MomentFormat.FLAG_SWING_OFFHAND;*/
+		//? } else {
+		if (player.swinging) flags |= MomentFormat.FLAG_HAND_SWINGING;
+		if (player.swingingArm == InteractionHand.OFF_HAND) flags |= MomentFormat.FLAG_SWING_OFFHAND;
+		//? }
 
-		Perspective persp = client.options.getPerspective();
+		CameraType persp = client.options.getCameraType();
 		int perspBits = switch (persp) {
 			case FIRST_PERSON -> 0;
 			case THIRD_PERSON_BACK -> 1;
@@ -480,8 +520,13 @@ public final class ReplayPlayerController {
 		};
 		flags |= (perspBits << MomentFormat.FLAG_PERSPECTIVE_SHIFT) & MomentFormat.FLAG_PERSPECTIVE_MASK;
 
-		boolean swingingNow = player.handSwinging;
-		float swingNow = player.getHandSwingProgress(td);
+		//? if >=26.3 {
+		/*boolean swingingNow = player.isSwinging();
+		float swingNow = player.getSwingAnimation(td);*/
+		//? } else {
+		boolean swingingNow = player.swinging;
+		float swingNow = player.getAttackAnim(td);
+		//? }
 		// fallback when swing didn't come through ClientPlayerEntity.swingHand
 		if (pendingSwingHook) {
 			pendingSwingHook = false;
@@ -489,19 +534,33 @@ public final class ReplayPlayerController {
 			captureSwingSerial++;
 		}
 		prevCaptureSwinging = swingingNow;
-		prevCaptureSwingTicks = player.handSwingTicks;
+		//? if <26.3 {
+		prevCaptureSwingTicks = player.swingTime;
+		//? }
 
 		float equipMain = 1.0f;
 		float equipOff = 1.0f;
-		if (client.gameRenderer != null && client.gameRenderer.firstPersonRenderer != null) {
-			HeldItemRendererAccessor hir = (HeldItemRendererAccessor) client.gameRenderer.firstPersonRenderer;
-			equipMain = MathHelper.clamp(
-					MathHelper.lerp(td, hir.moment$getLastEquipProgressMainHand(), hir.moment$getEquipProgressMainHand()),
+		//? if >=26.3 {
+		/*if (player.firstPersonHandsAndItems() != null) {
+			HeldItemRendererAccessor hir = (HeldItemRendererAccessor) (Object) player.firstPersonHandsAndItems();
+			equipMain = Math.clamp(
+					Mth.lerp(td, hir.moment$getLastEquipProgressMainHand(), hir.moment$getEquipProgressMainHand()),
 					0.0f, 1.0f);
-			equipOff = MathHelper.clamp(
-					MathHelper.lerp(td, hir.moment$getLastEquipProgressOffHand(), hir.moment$getEquipProgressOffHand()),
+			equipOff = Math.clamp(
+					Mth.lerp(td, hir.moment$getLastEquipProgressOffHand(), hir.moment$getEquipProgressOffHand()),
+					0.0f, 1.0f);
+		}*/
+		//? } else {
+		if (client.gameRenderer != null && client.gameRenderer.itemInHandRenderer != null) {
+			HeldItemRendererAccessor hir = (HeldItemRendererAccessor) client.gameRenderer.itemInHandRenderer;
+			equipMain = Math.clamp(
+					Mth.lerp(td, hir.moment$getLastEquipProgressMainHand(), hir.moment$getEquipProgressMainHand()),
+					0.0f, 1.0f);
+			equipOff = Math.clamp(
+					Mth.lerp(td, hir.moment$getLastEquipProgressOffHand(), hir.moment$getEquipProgressOffHand()),
 					0.0f, 1.0f);
 		}
+		//? }
 
 		boolean stateChanged = slot != lastSlot
 				|| poseOrdinal != lastPoseOrdinal
@@ -509,7 +568,7 @@ public final class ReplayPlayerController {
 				|| captureSwingSerial != lastSampleSwingSerial
 				|| Math.abs(equipMain - lastSampleEquipMain) > 0.10f
 				|| Math.abs(equipOff - lastSampleEquipOff) > 0.10f
-				|| player.getItemUseTime() != lastSampleItemUse
+				|| player.getTicksUsingItem() != lastSampleItemUse
 				|| player.hurtTime != lastSampleHurtTime;
 		long elapsed = now - lastSampleNanos;
 		// at normal framerates render frames already sample at 125-250Hz; only force tick samples on state changes or <22fps
@@ -520,9 +579,9 @@ public final class ReplayPlayerController {
 			return;
 		}
 
-		float yaw = player.getYaw();
-		float pitch = player.getPitch();
-		float yawDelta = Math.abs(MathHelper.wrapDegrees(yaw - lastSampleYaw));
+		float yaw = player.getYRot();
+		float pitch = player.getXRot();
+		float yawDelta = Math.abs(Mth.wrapDegrees(yaw - lastSampleYaw));
 		float pitchDelta = Math.abs(pitch - lastSamplePitch);
 		boolean fastTurn = yawDelta > 1.0f || pitchDelta > 1.0f;
 		// bypass frame-rate gating on ticks so 20Hz animations stay intact at low framerates
@@ -530,19 +589,19 @@ public final class ReplayPlayerController {
 			return;
 		}
 
-		double x = MathHelper.lerp(td, player.lastX, player.getX());
-		double y = MathHelper.lerp(td, player.lastY, player.getY());
-		double z = MathHelper.lerp(td, player.lastZ, player.getZ());
+		double x = Mth.lerp(td, player.xo, player.getX());
+		double y = Mth.lerp(td, player.yo, player.getY());
+		double z = Mth.lerp(td, player.zo, player.getZ());
 		float swing = swingNow;
-		int itemUse = player.getItemUseTime();
-		float limbSpeed = MathHelper.lerp(td,
-				((LimbAnimatorAccessor) player.limbAnimator).moment$getLastSpeed(),
-				player.limbAnimator.getSpeed());
-		float limbPos = player.limbAnimator.getAnimationProgress(td);
-		float leaningPitch = player.getLeaningPitch(td);
+		int itemUse = player.getTicksUsingItem();
+		float limbSpeed = Mth.lerp(td,
+				((LimbAnimatorAccessor) player.walkAnimation).moment$getLastSpeed(),
+				player.walkAnimation.speed());
+		float limbPos = player.walkAnimation.position(td);
+		float leaningPitch = player.getSwimAmount(td);
 		int hurtTime = player.hurtTime;
-		int glidingTicks = player.getGlidingTicks();
-		Vec3d vel = player.getVelocity();
+		int glidingTicks = player.getFallFlyingTicks();
+		Vec3 vel = player.getDeltaMovement();
 		float vx = (float) vel.x;
 		float vy = (float) vel.y;
 		float vz = (float) vel.z;
@@ -591,8 +650,8 @@ public final class ReplayPlayerController {
 		lastSampleVelY = vy;
 		lastSampleVelZ = vz;
 
-		float headYaw = MathHelper.lerpAngleDegrees(td, player.lastHeadYaw, player.headYaw);
-		float bodyYaw = MathHelper.lerpAngleDegrees(td, player.lastBodyYaw, player.bodyYaw);
+		float headYaw = Mth.rotLerp(td, player.yHeadRotO, player.yHeadRot);
+		float bodyYaw = Mth.rotLerp(td, player.yBodyRotO, player.yBodyRot);
 
 		ClientboundCapture.recordPlayerSample(
 				x, y, z, yaw, pitch, headYaw, bodyYaw,
@@ -602,7 +661,7 @@ public final class ReplayPlayerController {
 	}
 
 	/** Applies smooth zero-overshoot interpolated recorded player pose & animations at {@code replayTimeMs}. */
-	public static void applyAt(MinecraftClient client, ReplayPlayback playback, double replayTimeMs) {
+	public static void applyAt(Minecraft client, ReplayPlayback playback, double replayTimeMs) {
 		if (client == null || client.player == null || playback == null) {
 			return;
 		}
@@ -615,25 +674,25 @@ public final class ReplayPlayerController {
 			replayEquipOff = 1.0f;
 			applyingReplayPose = true;
 			try {
-				player.noClip = true;
+				player.noPhysics = true;
 				player.setNoGravity(true);
-				player.setVelocity(Vec3d.ZERO);
+				player.setDeltaMovement(Vec3.ZERO);
 				if (legacyPinPos == null && (player.getX() != 0.0 || player.getY() != 0.0 || player.getZ() != 0.0)) {
-					legacyPinPos = new Vec3d(player.getX(), player.getY(), player.getZ());
+					legacyPinPos = new Vec3(player.getX(), player.getY(), player.getZ());
 				}
 				if (legacyPinPos != null) {
-					player.setPos(legacyPinPos.x, legacyPinPos.y, legacyPinPos.z);
-					player.lastX = legacyPinPos.x;
-					player.lastY = legacyPinPos.y;
-					player.lastZ = legacyPinPos.z;
-					player.lastRenderX = legacyPinPos.x;
-					player.lastRenderY = legacyPinPos.y;
-					player.lastRenderZ = legacyPinPos.z;
+					player.setPosRaw(legacyPinPos.x, legacyPinPos.y, legacyPinPos.z);
+					player.xo = legacyPinPos.x;
+					player.yo = legacyPinPos.y;
+					player.zo = legacyPinPos.z;
+					player.xOld = legacyPinPos.x;
+					player.yOld = legacyPinPos.y;
+					player.zOld = legacyPinPos.z;
 				}
-				float curYaw = player.getYaw();
-				float curPitch = player.getPitch();
-				player.renderYaw = player.lastRenderYaw = curYaw;
-				player.renderPitch = player.lastRenderPitch = curPitch;
+				float curYaw = player.getYRot();
+				float curPitch = player.getXRot();
+				player.yBob = player.yBobO = curYaw;
+				player.xBob = player.xBobO = curPitch;
 			} finally {
 				applyingReplayPose = false;
 			}
@@ -715,7 +774,7 @@ public final class ReplayPlayerController {
 					pPrev != null, pNext != null, tPrev, t0, t1, tNext, alpha);
 			yaw = monotoneCubicAngle(pPrev != null ? pPrev.yaw() : s0.yaw(), s0.yaw(), s1.yaw(),
 					pNext != null ? pNext.yaw() : s1.yaw(), pPrev != null, pNext != null, tPrev, t0, t1, tNext, alpha);
-			pitch = (float) MathHelper.clamp(monotoneCubic(pPrev != null ? pPrev.pitch() : s0.pitch(), s0.pitch(), s1.pitch(),
+			pitch = (float) Math.clamp(monotoneCubic(pPrev != null ? pPrev.pitch() : s0.pitch(), s0.pitch(), s1.pitch(),
 					pNext != null ? pNext.pitch() : s1.pitch(), pPrev != null, pNext != null, tPrev, t0, t1, tNext, alpha), -90.0, 90.0);
 			headYaw = monotoneCubicAngle(pPrev != null ? pPrev.headYaw() : s0.headYaw(), s0.headYaw(), s1.headYaw(),
 					pNext != null ? pNext.headYaw() : s1.headYaw(), pPrev != null, pNext != null, tPrev, t0, t1, tNext, alpha);
@@ -730,8 +789,8 @@ public final class ReplayPlayerController {
 			headYaw = lerpAngleDeg(s0.headYaw(), s1.headYaw(), posAlpha);
 			bodyYaw = lerpAngleDeg(s0.bodyYaw(), s1.bodyYaw(), posAlpha);
 		}
-		float equipMain = MathHelper.clamp((float) lerp(s0.equipMain(), s1.equipMain(), alpha), 0.0f, 1.0f);
-		float equipOff = MathHelper.clamp((float) lerp(s0.equipOff(), s1.equipOff(), alpha), 0.0f, 1.0f);
+		float equipMain = Math.clamp((float) lerp(s0.equipMain(), s1.equipMain(), alpha), 0.0f, 1.0f);
+		float equipOff = Math.clamp((float) lerp(s0.equipOff(), s1.equipOff(), alpha), 0.0f, 1.0f);
 		replayEquipMain = equipMain;
 		replayEquipOff = equipOff;
 		float vx = (float) lerp(s0.velX(), s1.velX(), posAlpha);
@@ -753,41 +812,41 @@ public final class ReplayPlayerController {
 
 		applyingReplayPose = true;
 		try {
-			player.noClip = true;
+			player.noPhysics = true;
 			player.setNoGravity(true);
-			player.setPos(x, y, z);
-			player.lastX = x;
-			player.lastY = y;
-			player.lastZ = z;
-			player.lastRenderX = x;
-			player.lastRenderY = y;
-			player.lastRenderZ = z;
-			player.setVelocity(vx, vy, vz);
+			player.setPosRaw(x, y, z);
+			player.xo = x;
+			player.yo = y;
+			player.zo = z;
+			player.xOld = x;
+			player.yOld = y;
+			player.zOld = z;
+			player.setDeltaMovement(vx, vy, vz);
 
-			player.setYaw(yaw);
-			player.lastYaw = yaw;
-			player.setPitch(pitch);
-			player.lastPitch = pitch;
-			player.headYaw = headYaw;
-			player.lastHeadYaw = headYaw;
-			player.bodyYaw = bodyYaw;
-			player.lastBodyYaw = bodyYaw;
+			player.setYRot(yaw);
+			player.yRotO = yaw;
+			player.setXRot(pitch);
+			player.xRotO = pitch;
+			player.yHeadRot = headYaw;
+			player.yHeadRotO = headYaw;
+			player.yBodyRot = bodyYaw;
+			player.yBodyRotO = bodyYaw;
 
 			if (jump) {
-				player.renderYaw = player.lastRenderYaw = yaw;
-				player.renderPitch = player.lastRenderPitch = pitch;
+				player.yBob = player.yBobO = yaw;
+				player.xBob = player.xBobO = pitch;
 			} else if (paused && Math.abs(absMs - lastAppliedAbsMs) < 1e-6) {
-				player.lastRenderYaw = player.renderYaw;
-				player.lastRenderPitch = player.renderPitch;
+				player.yBobO = player.yBob;
+				player.xBobO = player.xBob;
 			} else {
 				double dtSec = Math.max(0.0, Math.min(0.1, (absMs - lastAppliedAbsMs) / 1000.0));
 				float decay = (float) Math.exp(-dtSec * 22.0);
-				float dYaw = MathHelper.wrapDegrees(yaw - player.renderYaw);
-				float dPitch = MathHelper.clamp(pitch - player.renderPitch, -45.0f, 45.0f);
-				player.lastRenderYaw = player.renderYaw;
-				player.lastRenderPitch = player.renderPitch;
-				player.renderYaw = yaw - MathHelper.clamp(dYaw * decay, -8.0f, 8.0f);
-				player.renderPitch = pitch - MathHelper.clamp(dPitch * decay, -8.0f, 8.0f);
+				float dYaw = Mth.wrapDegrees(yaw - player.yBob);
+				float dPitch = Math.clamp(pitch - player.xBob, -45.0f, 45.0f);
+				player.yBobO = player.yBob;
+				player.xBobO = player.xBob;
+				player.yBob = yaw - Math.clamp(dYaw * decay, -8.0f, 8.0f);
+				player.xBob = pitch - Math.clamp(dPitch * decay, -8.0f, 8.0f);
 			}
 
 			int slot = Math.max(0, Math.min(8, s0.selectedSlot()));
@@ -800,12 +859,12 @@ public final class ReplayPlayerController {
 
 			player.setOnGround(onGround);
 			player.setSprinting((flags & MomentFormat.FLAG_SPRINTING) != 0);
-			player.setSneaking((flags & MomentFormat.FLAG_SNEAKING) != 0);
+			player.setShiftKeyDown((flags & MomentFormat.FLAG_SNEAKING) != 0);
 			player.setSwimming(swimming);
-			if (gliding && !player.isGliding()) {
-				player.startGliding();
-			} else if (!gliding && player.isGliding()) {
-				player.stopGliding();
+			if (gliding && !player.isFallFlying()) {
+				player.startFallFlying();
+			} else if (!gliding && player.isFallFlying()) {
+				player.stopFallFlying();
 			}
 
 			// Smooth forward-only circular hand-swing interpolation (eliminates early-serial double-swing
@@ -822,14 +881,21 @@ public final class ReplayPlayerController {
 			// Keep lastHandSwingProgress equal to handSwingProgress so vanilla's wraparound
 			// adjustment (if f < 0 -> f += 1.0f) never triggers a 360-degree backward arm spasm.
 			LivingEntityReplayAccessor livingAcc = (LivingEntityReplayAccessor) player;
+			//? if >=26.3 {
+			/*if (wrappedNewSwing && swinging && !player.isSwinging()) {
+				InteractionHand swingHand = swingOffhand ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
+				player.swing(swingHand, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);
+			}*/
+			//? } else {
 			livingAcc.moment$setLastHandSwingProgress(swingProg);
-			player.handSwingProgress = swingProg;
-			player.handSwinging = swinging;
-			player.preferredHand = swingOffhand ? Hand.OFF_HAND : Hand.MAIN_HAND;
+			player.attackAnim = swingProg;
+			player.swinging = swinging;
+			player.swingingArm = swingOffhand ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
+			//? }
 
 			// Drive vanilla attack cooldown (ticksSinceLastAttack / ticksSinceHandEquipping) from recorded
 			// equipMain dips and hotbar slot changes so crosshair & hotbar attack cooldown indicators match live gameplay.
-			float cooldownTicks = Math.max(1.0f, player.getAttackCooldownProgressPerTick());
+			float cooldownTicks = Math.max(1.0f, player.getCurrentItemAttackStrengthDelay());
 			if (jump) {
 				replayTicksSinceAttack = estimateCooldownTicksFromEquip(equipMain, cooldownTicks);
 				prevEquipDropping = false;
@@ -846,38 +912,52 @@ public final class ReplayPlayerController {
 			lastReplaySlot = slot;
 			int cooldownInt = Math.max(0, (int) Math.floor(replayTicksSinceAttack));
 			livingAcc.moment$setTicksSinceLastAttack(cooldownInt);
+			//? if >=1.21.11 {
 			livingAcc.moment$setTicksSinceHandEquipping(cooldownInt);
+			//? }
 			syncDebugifyAttackTicker(player, cooldownInt);
 
-			if (client.gameRenderer != null && client.gameRenderer.firstPersonRenderer != null) {
-				HeldItemRendererAccessor hir = (HeldItemRendererAccessor) client.gameRenderer.firstPersonRenderer;
-				hir.moment$setMainHand(player.getMainHandStack());
-				hir.moment$setOffHand(player.getOffHandStack());
+			//? if >=26.3 {
+			/*if (player.firstPersonHandsAndItems() != null) {
+				HeldItemRendererAccessor hir = (HeldItemRendererAccessor) (Object) player.firstPersonHandsAndItems();
+				hir.moment$setMainHand(player.getMainHandItem());
+				hir.moment$setOffHand(player.getOffhandItem());
+				hir.moment$setLastEquipProgressMainHand(equipMain);
+				hir.moment$setEquipProgressMainHand(equipMain);
+				hir.moment$setLastEquipProgressOffHand(equipOff);
+				hir.moment$setEquipProgressOffHand(equipOff);
+			}*/
+			//? } else {
+			if (client.gameRenderer != null && client.gameRenderer.itemInHandRenderer != null) {
+				HeldItemRendererAccessor hir = (HeldItemRendererAccessor) client.gameRenderer.itemInHandRenderer;
+				hir.moment$setMainHand(player.getMainHandItem());
+				hir.moment$setOffHand(player.getOffhandItem());
 				hir.moment$setLastEquipProgressMainHand(equipMain);
 				hir.moment$setEquipProgressMainHand(equipMain);
 				hir.moment$setLastEquipProgressOffHand(equipOff);
 				hir.moment$setEquipProgressOffHand(equipOff);
 			}
+			//? }
 
 			// Item-use animations (eating, drinking, bow draw, shield block, trident charge) + consumption effects
 			boolean usingItem = (flags & MomentFormat.FLAG_USING_ITEM) != 0;
-			Hand activeHand = (flags & MomentFormat.FLAG_ACTIVE_OFFHAND) != 0 ? Hand.OFF_HAND : Hand.MAIN_HAND;
+			InteractionHand activeHand = (flags & MomentFormat.FLAG_ACTIVE_OFFHAND) != 0 ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
 			if (usingItem) {
-				ItemStack handStack = player.getStackInHand(activeHand);
+				ItemStack handStack = player.getItemInHand(activeHand);
 				boolean needResetHand = !player.isUsingItem()
-						|| player.getActiveHand() != activeHand
-						|| (!handStack.isEmpty() && !ItemStack.areItemsEqual(player.getActiveItem(), handStack));
+						|| player.getUsedItemHand() != activeHand
+						|| (!handStack.isEmpty() && !ItemStack.isSameItem(player.getUseItem(), handStack));
 				if (needResetHand) {
 					if (player.isUsingItem()) {
-						player.clearActiveItem();
+						player.stopUsingItem();
 					}
 					if (!handStack.isEmpty()) {
-						player.setCurrentHand(activeHand);
+						player.startUsingItem(activeHand);
 					}
 				}
 				if (player.isUsingItem()) {
-					ItemStack activeStack = player.getActiveItem();
-					int maxUse = activeStack.getMaxUseTime(player);
+					ItemStack activeStack = player.getUseItem();
+					int maxUse = activeStack.getUseDuration(player);
 					if (maxUse > 0) {
 						double dtMs = (!jump && !paused && absMs > lastAppliedAbsMs)
 								? Math.min(1000.0, absMs - lastAppliedAbsMs)
@@ -890,7 +970,7 @@ public final class ReplayPlayerController {
 								replayItemUseProgress, dtMs, restartUse, paused);
 						replayItemUseProgress = smoothUsed;
 						int wholeUsed = Math.max(0, (int) Math.floor(smoothUsed));
-						replayItemUseTickFrac = MathHelper.clamp((float) (smoothUsed - wholeUsed), 0.0f, 0.9999f);
+						replayItemUseTickFrac = Math.clamp((float) (smoothUsed - wholeUsed), 0.0f, 0.9999f);
 						livingAcc.moment$setItemUseTimeLeft(Math.max(1, maxUse - wholeUsed));
 
 						if (!consumeSoundScanDone) {
@@ -903,18 +983,18 @@ public final class ReplayPlayerController {
 							boolean allowEffects = !paused && !ReplayManager.isSeeking() && !playback.isSeeking()
 									&& (ReplayExporter.isExporting() || playback.speed() <= 2.5f);
 							if (allowEffects) {
-								ConsumableComponent consumable = activeStack.get(DataComponentTypes.CONSUMABLE);
+								Consumable consumable = activeStack.get(DataComponents.CONSUMABLE);
 								if (consumable != null) {
 									int startTick = Math.max(lastAppliedUseTickInt + 1, wholeUsed - 4);
 									for (int usedTick = startTick; usedTick <= wholeUsed; usedTick++) {
 										int remTick = maxUse - usedTick;
-										if (remTick > 0 && consumable.shouldSpawnParticlesAndPlaySounds(remTick)) {
+										if (remTick > 0 && consumable.shouldEmitParticlesAndSounds(remTick)) {
 											if (hasRecordedConsumeSounds) {
 												if (consumable.hasConsumeParticles()) {
 													player.spawnItemParticles(activeStack, 5);
 												}
 											} else {
-												consumable.spawnParticlesAndPlaySound(player.getRandom(), player, activeStack, 5);
+												consumable.emitParticlesAndSounds(player.getRandom(), player, activeStack, 5);
 											}
 										}
 									}
@@ -926,7 +1006,7 @@ public final class ReplayPlayerController {
 				}
 			} else {
 				if (player.isUsingItem()) {
-					player.clearActiveItem();
+					player.stopUsingItem();
 				}
 				replayItemUseProgress = 0.0;
 				replayItemUseTickFrac = 0.0f;
@@ -946,7 +1026,7 @@ public final class ReplayPlayerController {
 			if (hasRecordedLimbs) {
 				float limbSpeed = (float) lerp(s0.limbSpeed(), s1.limbSpeed(), alpha);
 				float limbPos = (float) lerp(s0.limbPos(), s1.limbPos(), alpha);
-				LimbAnimatorAccessor limbAcc = (LimbAnimatorAccessor) player.limbAnimator;
+				LimbAnimatorAccessor limbAcc = (LimbAnimatorAccessor) player.walkAnimation;
 				limbAcc.moment$setLastSpeed(limbSpeed);
 				limbAcc.moment$setSpeed(limbSpeed);
 				limbAcc.moment$setAnimationProgress(limbPos);
@@ -958,21 +1038,21 @@ public final class ReplayPlayerController {
 				float targetSpeed = (onGround && !gliding && !swimming)
 						? (float) Math.min(1.0, (dist / dtSec) / 4.3)
 						: 0.0f;
-				player.limbAnimator.updateLimbs(targetSpeed, blend, dtTicks);
+				player.walkAnimation.update(targetSpeed, blend, dtTicks);
 			} else if (jump) {
-				player.limbAnimator.setSpeed(0.0f);
+				player.walkAnimation.setSpeed(0.0f);
 			}
 
 			// 20Hz replay-tick step for cape motion (ClientPlayerLikeState) and elytra wings (frozen on pause)
 			if (jump || lastReplayStepMs < 0.0 || absMs < lastReplayStepMs) {
-				snapCapeState(player.getState(), x, y, z, vx, vy, vz);
+				snapCapeState(player.avatarState(), x, y, z, vx, vy, vz);
 				clearInventoryItemBobbing(player);
 				lastReplayStepMs = absMs;
 				prevStepX = x;
 				prevStepZ = z;
 				hasPrevStepPos = true;
 			} else if (paused) {
-				freezeCapeState(player.getState());
+				freezeCapeState(player.avatarState());
 			} else {
 				int steps = 0;
 				while (absMs - lastReplayStepMs >= 50.0 && steps < 20) {
@@ -982,23 +1062,23 @@ public final class ReplayPlayerController {
 					prevStepX = x;
 					prevStepZ = z;
 					hasPrevStepPos = true;
-					ClientPlayerLikeState state = player.getState();
+					ClientAvatarState state = player.avatarState();
 					if (state != null) {
-						state.tick(new Vec3d(x, y, z), new Vec3d(vx, vy, vz));
+						state.tick(new Vec3(x, y, z), new Vec3(vx, vy, vz));
 						float horizSpeed = (float) Math.hypot(vx, vz);
 						if (horizSpeed < 1e-5f && dxz > 1e-5) {
 							horizSpeed = (float) dxz;
 						}
 						float moveInput = (onGround && !swimming) ? Math.min(0.1f, horizSpeed) : 0.0f;
-						state.tickMovement(moveInput);
-						state.addDistanceMoved((float) (dxz * 0.6));
+						state.updateBob(moveInput);
+						state.addWalkDistance((float) (dxz * 0.6));
 					}
-					ElytraFlightController elytra = livingAcc.moment$getElytraFlightController();
+					ElytraAnimationState elytra = livingAcc.moment$getElytraFlightController();
 					if (elytra != null) {
-						elytra.update();
+						elytra.tick();
 					}
-					player.age++;
-					player.getItemCooldownManager().update();
+					player.tickCount++;
+					player.getCooldowns().tick();
 				}
 				if (absMs - lastReplayStepMs >= 50.0) {
 					lastReplayStepMs = absMs;
@@ -1017,13 +1097,13 @@ public final class ReplayPlayerController {
 		lastAppliedAbsMs = absMs;
 
 		if (ReplayCameraController.mode() == CameraMode.FIRST_PERSON && !ReplayCameraController.isDetached()) {
-			if (client.options.getPerspective() != Perspective.FIRST_PERSON) {
-				client.options.setPerspective(Perspective.FIRST_PERSON);
+			if (client.options.getCameraType() != CameraType.FIRST_PERSON) {
+				client.options.setCameraType(CameraType.FIRST_PERSON);
 			}
 		}
 	}
 
-	private static void freezeCapeState(ClientPlayerLikeState state) {
+	private static void freezeCapeState(ClientAvatarState state) {
 		if (state == null) {
 			return;
 		}
@@ -1035,7 +1115,7 @@ public final class ReplayPlayerController {
 		acc.moment$setLastDistanceMoved(acc.moment$getDistanceMoved());
 	}
 
-	private static void snapCapeState(ClientPlayerLikeState state, double x, double y, double z,
+	private static void snapCapeState(ClientAvatarState state, double x, double y, double z,
 			float vx, float vy, float vz) {
 		if (state == null) {
 			return;
@@ -1047,7 +1127,7 @@ public final class ReplayPlayerController {
 		acc.moment$setX(x);
 		acc.moment$setY(y);
 		acc.moment$setZ(z);
-		acc.moment$setVelocity(new Vec3d(vx, vy, vz));
+		acc.moment$setVelocity(new Vec3(vx, vy, vz));
 		acc.moment$setMovement(0.0f);
 		acc.moment$setLastMovement(0.0f);
 		acc.moment$setDistanceMoved(0.0f);
@@ -1087,7 +1167,7 @@ public final class ReplayPlayerController {
 		return result;
 	}
 
-	private static void replayLocalSounds(MinecraftClient client, ReplayPlayback playback, double absMs, boolean jump) {
+	private static void replayLocalSounds(Minecraft client, ReplayPlayback playback, double absMs, boolean jump) {
 		List<MomentFormat.ClientEvent> events = playback.clientEvents();
 		if (events == null || events.isEmpty() || client.getSoundManager() == null) {
 			return;
@@ -1122,24 +1202,28 @@ public final class ReplayPlayerController {
 				continue;
 			}
 			String[] parts = ev.text().split("\\|", -1);
+			//? if >=1.21.11 {
 			Identifier id = Identifier.tryParse(parts[0]);
+			//? } else {
+			/*ResourceLocation id = ResourceLocation.tryParse(parts[0]);*/
+			//? }
 			if (id == null || !isAllowedLocalSoundPath(id.getPath())) {
 				continue;
 			}
 			double sx = parts.length > 1 ? parseDoubleSafe(parts[1]) : 0.0;
 			double sy = parts.length > 2 ? parseDoubleSafe(parts[2]) : 0.0;
 			double sz = parts.length > 3 ? parseDoubleSafe(parts[3]) : 0.0;
-			SoundCategory cat = SOUND_CATEGORIES[Math.max(0, Math.min(SOUND_CATEGORIES.length - 1, ev.intArg()))];
-			boolean uiSound = cat == SoundCategory.UI;
-			client.getSoundManager().play(new PositionedSoundInstance(
+			SoundSource cat = SOUND_CATEGORIES[Math.max(0, Math.min(SOUND_CATEGORIES.length - 1, ev.intArg()))];
+			boolean uiSound = cat == SoundSource.UI;
+			client.getSoundManager().play(new SimpleSoundInstance(
 					id,
 					cat,
 					Math.max(0.0f, ev.floatA()),
 					Math.max(0.25f, Math.min(4.0f, ev.floatB())),
-					SoundInstance.createRandom(),
+					SoundInstance.createUnseededRandom(),
 					false,
 					0,
-					uiSound ? SoundInstance.AttenuationType.NONE : SoundInstance.AttenuationType.LINEAR,
+					uiSound ? SoundInstance.Attenuation.NONE : SoundInstance.Attenuation.LINEAR,
 					sx, sy, sz,
 					uiSound));
 			played++;
@@ -1266,22 +1350,22 @@ public final class ReplayPlayerController {
 		return false;
 	}
 
-	public static void tickInventoryItemAnimations(net.minecraft.client.network.ClientPlayerEntity player) {
+	public static void tickInventoryItemAnimations(net.minecraft.client.player.LocalPlayer player) {
 		var inv = player.getInventory();
-		for (int i = 0; i < inv.size(); i++) {
-			ItemStack stack = inv.getStack(i);
-			if (!stack.isEmpty() && stack.getBobbingAnimationTime() > 0) {
-				stack.setBobbingAnimationTime(stack.getBobbingAnimationTime() - 1);
+		for (int i = 0; i < inv.getContainerSize(); i++) {
+			ItemStack stack = inv.getItem(i);
+			if (!stack.isEmpty() && stack.getPopTime() > 0) {
+				stack.setPopTime(stack.getPopTime() - 1);
 			}
 		}
 	}
 
-	private static void clearInventoryItemBobbing(net.minecraft.client.network.ClientPlayerEntity player) {
+	private static void clearInventoryItemBobbing(net.minecraft.client.player.LocalPlayer player) {
 		var inv = player.getInventory();
-		for (int i = 0; i < inv.size(); i++) {
-			ItemStack stack = inv.getStack(i);
-			if (!stack.isEmpty() && stack.getBobbingAnimationTime() > 0) {
-				stack.setBobbingAnimationTime(0);
+		for (int i = 0; i < inv.getContainerSize(); i++) {
+			ItemStack stack = inv.getItem(i);
+			if (!stack.isEmpty() && stack.getPopTime() > 0) {
+				stack.setPopTime(0);
 			}
 		}
 	}

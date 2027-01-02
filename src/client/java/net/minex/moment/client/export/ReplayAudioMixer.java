@@ -1,14 +1,5 @@
 package net.minex.moment.client.export;
 
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.render.Camera;
-import net.minecraft.client.sound.Sound;
-import net.minecraft.client.sound.SoundInstance;
-import net.minecraft.client.sound.SoundManager;
-import net.minecraft.client.sound.WeightedSoundSet;
-import net.minecraft.resource.Resource;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.math.Vec3d;
 import org.lwjgl.stb.STBVorbis;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -30,6 +21,20 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.resources.sounds.Sound;
+import net.minecraft.client.resources.sounds.SoundInstance;
+import net.minecraft.client.sounds.SoundManager;
+import net.minecraft.client.sounds.WeighedSoundEvents;
+import net.minex.moment.client.compat.VersionCompat;
+//? if >=1.21.11 {
+import net.minecraft.resources.Identifier;
+//? } else {
+/*import net.minecraft.resources.ResourceLocation;*/
+//? }
+import net.minecraft.server.packs.resources.Resource;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Deterministic 48 kHz stereo offline game-audio mixer for exports.
@@ -59,9 +64,17 @@ public final class ReplayAudioMixer {
 		}
 	}
 
+	//? if >=1.21.11 {
 	private final Map<Identifier, DecodedPcm> pcmCache = new LinkedHashMap<>(64, 0.75f, true) {
+	//? } else {
+	/*private final Map<ResourceLocation, DecodedPcm> pcmCache = new LinkedHashMap<>(64, 0.75f, true) {*/
+	//? }
 		@Override
+		//? if >=1.21.11 {
 		protected boolean removeEldestEntry(Map.Entry<Identifier, DecodedPcm> eldest) {
+		//? } else {
+		/*protected boolean removeEldestEntry(Map.Entry<ResourceLocation, DecodedPcm> eldest) {*/
+		//? }
 			return size() > PCM_CACHE_CAPACITY;
 		}
 	};
@@ -74,7 +87,7 @@ public final class ReplayAudioMixer {
 	private int soundCount;
 
 	public synchronized void onSoundPlayed(
-			MinecraftClient client,
+			Minecraft client,
 			SoundInstance instance,
 			double outTimeMs,
 			float segmentSpeed,
@@ -84,15 +97,38 @@ public final class ReplayAudioMixer {
 			return;
 		}
 		try {
-			WeightedSoundSet soundSet = instance.getSoundSet(client.getSoundManager());
-			Sound sound = instance.getSound();
-			if ((sound == null || sound == SoundManager.MISSING_SOUND) && soundSet != null) {
-				sound = soundSet.getSound(SoundInstance.createRandom());
-			}
-			if (sound == null || sound == SoundManager.MISSING_SOUND) {
+			//? if >=26.4 {
+			/*if (!instance.resolveAndSelectSound(client.getSoundManager())) {
 				return;
 			}
-			Identifier location = sound.getLocation();
+			Sound sound = instance.getSound();
+			if (sound == null) {
+				return;
+			}*/
+			//? } else if >=26.3 {
+			/*WeighedSoundEvents soundSet = instance.getOrResolve(client.getSoundManager());
+			Sound sound = instance.getSound();
+			if ((sound == null || sound == SoundManager.EMPTY_SOUND) && soundSet != null) {
+				sound = soundSet.getSound(SoundInstance.createUnseededRandom());
+			}
+			if (sound == null || sound == SoundManager.EMPTY_SOUND) {
+				return;
+			}*/
+			//? } else {
+			WeighedSoundEvents soundSet = instance.resolve(client.getSoundManager());
+			Sound sound = instance.getSound();
+			if ((sound == null || sound == SoundManager.EMPTY_SOUND) && soundSet != null) {
+				sound = soundSet.getSound(SoundInstance.createUnseededRandom());
+			}
+			if (sound == null || sound == SoundManager.EMPTY_SOUND) {
+				return;
+			}
+			//? }
+			//? if >=1.21.11 {
+			Identifier location = sound.getPath();
+			//? } else {
+			/*ResourceLocation location = sound.getPath();*/
+			//? }
 			double sx = instance.isRelative() ? 0.0 : instance.getX();
 			double sy = instance.isRelative() ? 0.0 : instance.getY();
 			double sz = instance.isRelative() ? 0.0 : instance.getZ();
@@ -110,11 +146,11 @@ public final class ReplayAudioMixer {
 				baseVol = instance.getVolume();
 				basePitch = instance.getPitch();
 			} else {
-				var rng = SoundInstance.createRandom();
-				baseVol = sound.getVolume() != null ? sound.getVolume().get(rng) : 1.0f;
-				basePitch = sound.getPitch() != null ? sound.getPitch().get(rng) : 1.0f;
+				var rng = SoundInstance.createUnseededRandom();
+				baseVol = sound.getVolume() != null ? sound.getVolume().sample(rng) : 1.0f;
+				basePitch = sound.getPitch() != null ? sound.getPitch().sample(rng) : 1.0f;
 			}
-			float catVol = Math.max(0.0f, Math.min(1.0f, client.options.getSoundVolume(instance.getCategory())));
+			float catVol = Math.max(0.0f, Math.min(1.0f, client.options.getFinalSoundSourceVolume(instance.getSource())));
 			// Match vanilla OpenAL: baseVol > 1.0 expands hearing range only; audible gain is clamped to [0, 1].
 			float clampedVol = Math.max(0.0f, Math.min(1.0f, baseVol));
 			float masterGain = Math.max(0.0f, clampedVol * catVol * Math.max(0.0f, Math.min(2.0f, gameAudioVolume)));
@@ -124,22 +160,26 @@ public final class ReplayAudioMixer {
 
 			float gainLeft;
 			float gainRight;
-			if (instance.isRelative() || instance.getAttenuationType() == SoundInstance.AttenuationType.NONE) {
+			if (instance.isRelative() || instance.getAttenuation() == SoundInstance.Attenuation.NONE) {
 				gainLeft = masterGain;
 				gainRight = masterGain;
 			} else {
-				Camera cam = client.gameRenderer.getCamera();
-				Vec3d camPos = cam.getCameraPos();
+				Camera cam = VersionCompat.mainCamera(client);
+				Vec3 camPos = cam.position();
 				double dx = sx - camPos.x;
 				double dy = sy - camPos.y;
 				double dz = sz - camPos.z;
 				double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-				double attenuationRange = Math.max(1.0, Math.max(1.0f, baseVol) * Math.max(1, sound.getAttenuation()));
+				double attenuationRange = Math.max(1.0, Math.max(1.0f, baseVol) * Math.max(1, sound.getAttenuationDistance()));
 				float atten = (float) Math.max(0.0, 1.0 - dist / attenuationRange);
 				if (atten <= 0.001f) {
 					return;
 				}
-				double yawRad = Math.toRadians(cam.getYaw());
+				//? if >=1.21.11 {
+				double yawRad = Math.toRadians(cam.yRot());
+				//? } else {
+				/*double yawRad = Math.toRadians(cam.getYRot());*/
+				//? }
 				double rightX = -Math.cos(yawRad);
 				double rightZ = -Math.sin(yawRad);
 				double horizDist = Math.sqrt(dx * dx + dz * dz);
@@ -155,7 +195,11 @@ public final class ReplayAudioMixer {
 			double pitchRatio = Math.max(0.25, Math.min(4.0, basePitch * Math.max(0.25f, Math.min(4.0f, segmentSpeed))));
 			mixDeduped(location.toString(), pcm, outTimeMs, sx, sy, sz, gainLeft, gainRight, pitchRatio);
 		} catch (Throwable t) {
-			LOGGER.debug("skipped offline audio mix for {}: {}", instance.getId(), t.getMessage());
+			//? if >=1.21.11 {
+			LOGGER.debug("skipped offline audio mix for {}: {}", instance.getIdentifier(), t.getMessage());
+			//? } else {
+			/*LOGGER.debug("skipped offline audio mix for {}: {}", instance.getLocation(), t.getMessage());*/
+			//? }
 		}
 	}
 
@@ -370,7 +414,11 @@ public final class ReplayAudioMixer {
 		mixBuffer = grown;
 	}
 
-	private DecodedPcm loadAndDecode(MinecraftClient client, Identifier location) {
+	//? if >=1.21.11 {
+	private DecodedPcm loadAndDecode(Minecraft client, Identifier location) {
+	//? } else {
+	/*private DecodedPcm loadAndDecode(Minecraft client, ResourceLocation location) {*/
+	//? }
 		DecodedPcm cached = pcmCache.get(location);
 		if (cached != null) {
 			return cached;
@@ -380,13 +428,17 @@ public final class ReplayAudioMixer {
 		return decoded;
 	}
 
-	private static DecodedPcm decodeResource(MinecraftClient client, Identifier location) {
+	//? if >=1.21.11 {
+	private static DecodedPcm decodeResource(Minecraft client, Identifier location) {
+	//? } else {
+	/*private static DecodedPcm decodeResource(Minecraft client, ResourceLocation location) {*/
+	//? }
 		Optional<Resource> resOpt = client.getResourceManager().getResource(location);
 		if (resOpt.isEmpty()) {
 			return DecodedPcm.EMPTY;
 		}
 		byte[] bytes;
-		try (InputStream in = resOpt.get().getInputStream()) {
+		try (InputStream in = resOpt.get().open()) {
 			bytes = in.readAllBytes();
 		} catch (IOException e) {
 			return DecodedPcm.EMPTY;

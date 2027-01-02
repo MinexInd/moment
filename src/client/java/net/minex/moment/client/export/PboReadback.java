@@ -1,12 +1,24 @@
 package net.minex.moment.client.export;
 
+//? if >=26.3 {
+/*import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+import com.mojang.renderpearl.api.commands.CommandEncoder;
+import com.mojang.renderpearl.api.commands.GpuFence;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.api.textures.GpuTexture;*/
+//? } else {
 import com.mojang.blaze3d.buffers.GpuBuffer;
+//? if >=26.2 {
+/*import com.mojang.blaze3d.buffers.GpuBufferSlice;*/
+//? }
 import com.mojang.blaze3d.buffers.GpuFence;
 import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.GpuDevice;
-import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.GpuTexture;
-import net.minecraft.client.gl.Framebuffer;
+//? }
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.systems.RenderSystem;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -65,17 +77,21 @@ public final class PboReadback implements AutoCloseable {
 	 * If that slot already holds an earlier frame, its fence is awaited, mapped,
 	 * copied into a pooled byte array, and passed to {@code frameSink}.
 	 */
-	public void capture(Framebuffer framebuffer, Consumer<byte[]> frameSink) {
+	public void capture(RenderTarget framebuffer, Consumer<byte[]> frameSink) {
 		if (closed || framebuffer == null) {
 			return;
 		}
-		GpuTexture color = framebuffer.getColorAttachment();
+		GpuTexture color = framebuffer.getColorTexture();
 		if (color == null || color.isClosed()) {
 			throw new IllegalStateException("Framebuffer has no active color attachment");
 		}
 		int w = color.getWidth(0);
 		int h = color.getHeight(0);
+		//? if >=26.2 {
+		/*int bpp = color.getFormat().blockSize();*/
+		//? } else {
 		int bpp = color.getFormat().pixelSize();
+		//? }
 		if (w <= 0 || h <= 0 || bpp != 4) {
 			throw new IllegalStateException("Unsupported framebuffer format: " + w + "x" + h + " bpp=" + bpp);
 		}
@@ -93,7 +109,13 @@ public final class PboReadback implements AutoCloseable {
 			finishSlot(encoder, slot, frameSink);
 		}
 
+		//? if >=26.4 {
+		/*encoder.copyTextureToBuffer(color, slot.buffer, 0L, 0);*/
+		//? } else if >=1.21.11 {
 		encoder.copyTextureToBuffer(color, slot.buffer, 0L, NOOP, 0);
+		//? } else {
+		/*encoder.copyTextureToBuffer(color, slot.buffer, 0, NOOP, 0);*/
+		//? }
 		slot.fence = encoder.createFence();
 		slot.inFlight = true;
 		cursor = (cursor + 1) % SLOT_COUNT;
@@ -152,7 +174,11 @@ public final class PboReadback implements AutoCloseable {
 					LOGGER.warn("GPU readback fence timed out after 5s; mapping anyway");
 				}
 			}
+			//? if >=26.2 {
+			/*try (GpuBufferSlice.MappedView view = slot.buffer.map(true, false)) {*/
+			//? } else {
 			try (GpuBuffer.MappedView view = encoder.mapBuffer(slot.buffer, true, false)) {
+			//? }
 				ByteBuffer data = view.data();
 				byte[] out = borrowBuffer();
 				int len = Math.min(out.length, data.remaining());

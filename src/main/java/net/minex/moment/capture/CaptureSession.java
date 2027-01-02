@@ -3,7 +3,11 @@ package net.minex.moment.capture;
 import com.github.luben.zstd.Zstd;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.SharedConstants;
+//? if >=1.21.11 {
 import net.minecraft.util.Util;
+//? } else {
+/*import net.minecraft.Util;*/
+//? }
 import net.minex.moment.rec.MomentFormat;
 import net.minex.moment.rec.MomentWriter;
 
@@ -133,7 +137,7 @@ public final class CaptureSession implements AutoCloseable {
 			CaptureContextProvider.Context ctx,
 			CaptureConfig config) throws IOException {
 		return start(defaultRecordingsDir(), origin, playable, standby, ctx, config,
-				Util::getMeasuringTimeNano, Util.getIoWorkerExecutor(), null);
+				Util::getNanos, Util.ioPool(), null);
 	}
 
 	public static CaptureSession start(
@@ -144,7 +148,7 @@ public final class CaptureSession implements AutoCloseable {
 			CaptureContextProvider.Context ctx,
 			CaptureConfig config) throws IOException {
 		return start(recordingsDir, origin, playable, standby, ctx, config,
-				Util::getMeasuringTimeNano, Util.getIoWorkerExecutor(), null);
+				Util::getNanos, Util.ioPool(), null);
 	}
 
 	public static CaptureSession start(
@@ -829,7 +833,7 @@ public final class CaptureSession implements AutoCloseable {
 
 	private static String detectGameVersion() {
 		try {
-			return SharedConstants.getGameVersion().name();
+			return SharedConstants.getCurrentVersion().name();
 		} catch (Throwable ignored) {
 			return "1.21.11";
 		}

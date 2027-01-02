@@ -7,9 +7,9 @@ import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiStyleVar;
 import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImBoolean;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.option.CloudRenderMode;
-import net.minecraft.particle.ParticlesMode;
+import net.minecraft.client.CloudStatus;
+import net.minecraft.client.Minecraft;
+import net.minecraft.server.level.ParticleStatus;
 import net.minex.moment.client.export.ExportSettings;
 import net.minex.moment.client.imgui.ImGuiBackend;
 import net.minex.moment.client.imgui.ImGuiIcons;
@@ -37,7 +37,7 @@ final class EditorInspectorPanel {
 	private EditorInspectorPanel() {
 	}
 
-	static void draw(ReplayEditorScreen editor, MinecraftClient client, float displayW, float displayH) {
+	static void draw(ReplayEditorScreen editor, Minecraft client, float displayW, float displayH) {
 		float top = EditorTopBar.HEIGHT;
 		float width = editor.inspectorWidth();
 		float h = Math.max(80.0f, displayH - top - editor.timelineHeight());
@@ -102,7 +102,7 @@ final class EditorInspectorPanel {
 		}
 	}
 
-	private static void drawSceneTab(ReplayEditorScreen editor, MinecraftClient client) {
+	private static void drawSceneTab(ReplayEditorScreen editor, Minecraft client) {
 		ReplayProject project = ReplayManager.activeProject();
 		RenderProfile prof = editor.ensureActiveProfile();
 		float fullW = ImGui.getContentRegionAvailX();
@@ -197,7 +197,7 @@ final class EditorInspectorPanel {
 					prof.particles = null;
 					editor.saveAndRefreshProfile(prof);
 				}
-				for (ParticlesMode pm : ParticlesMode.values()) {
+				for (ParticleStatus pm : ParticleStatus.values()) {
 					if (ImGui.selectable(ReplayEditorScreen.formatTitleCase(pm.name()), pm.name().equalsIgnoreCase(prof.particles))) {
 						prof.particles = pm.name();
 						editor.saveAndRefreshProfile(prof);
@@ -212,7 +212,7 @@ final class EditorInspectorPanel {
 					prof.clouds = null;
 					editor.saveAndRefreshProfile(prof);
 				}
-				for (CloudRenderMode cm : CloudRenderMode.values()) {
+				for (CloudStatus cm : CloudStatus.values()) {
 					if (ImGui.selectable(ReplayEditorScreen.formatTitleCase(cm.name()), cm.name().equalsIgnoreCase(prof.clouds))) {
 						prof.clouds = cm.name();
 						editor.saveAndRefreshProfile(prof);
@@ -223,7 +223,7 @@ final class EditorInspectorPanel {
 
 			boolean smoothAo = prof.smoothLighting != null
 					? prof.smoothLighting
-					: (client.options != null && client.options.getAo().getValue());
+					: (client.options != null && client.options.ambientOcclusion().get());
 			if (ImGuiTheme.miniSwitch("##w_ao", "Smooth Lighting", smoothAo) != smoothAo) {
 				prof.smoothLighting = !smoothAo;
 				editor.saveAndRefreshProfile(prof);
@@ -231,7 +231,7 @@ final class EditorInspectorPanel {
 
 			boolean entShad = prof.entityShadows != null
 					? prof.entityShadows
-					: (client.options != null && client.options.getEntityShadows().getValue());
+					: (client.options != null && client.options.entityShadows().get());
 			if (ImGuiTheme.miniSwitch("##w_eshad", "Entity Shadows", entShad) != entShad) {
 				prof.entityShadows = !entShad;
 				editor.saveAndRefreshProfile(prof);
@@ -419,7 +419,7 @@ final class EditorInspectorPanel {
 		}
 	}
 
-	private static void drawCameraTab(ReplayEditorScreen editor, MinecraftClient client) {
+	private static void drawCameraTab(ReplayEditorScreen editor, Minecraft client) {
 		if (ImGuiTheme.collapsibleSection("##sec_persp", "Perspective", OPEN_PERSP)) {
 			ImGui.indent(4.0f);
 			float w = ImGui.getContentRegionAvailX();

@@ -3,10 +3,15 @@ package net.minex.moment.client.replay;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.option.CloudRenderMode;
-import net.minecraft.client.option.GraphicsMode;
-import net.minecraft.particle.ParticlesMode;
+import net.minecraft.client.CloudStatus;
+//? if >=1.21.11 {
+import net.minecraft.client.GraphicsPreset;
+//? } else {
+/*import net.minecraft.client.GraphicsStatus;*/
+//? }
+import net.minecraft.client.Minecraft;
+import net.minecraft.server.level.ParticleStatus;
+import net.minex.moment.client.compat.VersionCompat;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -73,14 +78,14 @@ public final class RenderProfiles {
 	}
 
 	/** Applies the profile and returns what was there before, so playback can put it back. */
-	public static Snapshot apply(MinecraftClient client, RenderProfile profile) {
+	public static Snapshot apply(Minecraft client, RenderProfile profile) {
 		Snapshot before = snapshot(client);
 		applyState(client, profile);
 		return before;
 	}
 
 	/** Applies the option & environment fields only; keyframes are resolved by the playback clock. */
-	public static void applyState(MinecraftClient client, RenderProfile profile) {
+	public static void applyState(Minecraft client, RenderProfile profile) {
 		if (profile == null) {
 			EnvironmentOverride.clear();
 			return;
@@ -90,34 +95,38 @@ public final class RenderProfiles {
 			return;
 		}
 		if (profile.fov != null) {
-			client.options.getFov().setValue(clamp(profile.fov, 30, 120));
+			client.options.fov().set(clamp(profile.fov, 30, 120));
 		}
 		if (profile.renderDistance != null) {
-			client.options.getViewDistance().setValue(clamp(profile.renderDistance, 2, 32));
+			client.options.renderDistance().set(clamp(profile.renderDistance, 2, 32));
 		}
 		if (profile.simulationDistance != null) {
-			client.options.getSimulationDistance().setValue(clamp(profile.simulationDistance, 2, 32));
+			client.options.simulationDistance().set(clamp(profile.simulationDistance, 2, 32));
 		}
 		if (profile.gamma != null) {
-			client.options.getGamma().setValue(Math.max(0.0, Math.min(1.0, profile.gamma)));
+			client.options.gamma().set(Math.max(0.0, Math.min(1.0, profile.gamma)));
 		}
 		if (profile.smoothLighting != null) {
-			client.options.getAo().setValue(profile.smoothLighting);
+			client.options.ambientOcclusion().set(profile.smoothLighting);
 		}
 		if (profile.bobbing != null) {
-			client.options.getBobView().setValue(profile.bobbing);
+			client.options.bobView().set(profile.bobbing);
 		}
 		if (profile.entityShadows != null) {
-			client.options.getEntityShadows().setValue(profile.entityShadows);
+			client.options.entityShadows().set(profile.entityShadows);
 		}
 		if (profile.graphics != null) {
-			setEnum(profile.graphics, GraphicsMode.class, client.options.getPreset()::setValue);
+			//? if >=1.21.11 {
+			setEnum(profile.graphics, GraphicsPreset.class, client.options.graphicsPreset()::set);
+			//? } else {
+			/*setEnum(profile.graphics, GraphicsStatus.class, client.options.graphicsMode()::set);*/
+			//? }
 		}
 		if (profile.particles != null) {
-			setEnum(profile.particles, ParticlesMode.class, client.options.getParticles()::setValue);
+			setEnum(profile.particles, ParticleStatus.class, client.options.particles()::set);
 		}
 		if (profile.clouds != null) {
-			setEnum(profile.clouds, CloudRenderMode.class, client.options.getCloudRenderMode()::setValue);
+			setEnum(profile.clouds, CloudStatus.class, client.options.cloudStatus()::set);
 		}
 		if (profile.resourcePacks != null) {
 			applyPacks(client, profile.resourcePacks);
@@ -133,57 +142,65 @@ public final class RenderProfiles {
 		save(replayId, base);
 	}
 
-	public static void restore(MinecraftClient client, Snapshot snapshot) {
+	public static void restore(Minecraft client, Snapshot snapshot) {
 		EnvironmentOverride.clear();
 		if (snapshot == null) {
 			return;
 		}
-		client.options.getFov().setValue(snapshot.fov);
-		client.options.getViewDistance().setValue(snapshot.renderDistance);
-		client.options.getSimulationDistance().setValue(snapshot.simulationDistance);
-		client.options.getGamma().setValue(snapshot.gamma);
-		client.options.getAo().setValue(snapshot.smoothLighting);
-		client.options.getBobView().setValue(snapshot.bobbing);
-		client.options.getEntityShadows().setValue(snapshot.entityShadows);
-		setEnum(snapshot.graphics, GraphicsMode.class, client.options.getPreset()::setValue);
-		setEnum(snapshot.particles, ParticlesMode.class, client.options.getParticles()::setValue);
-		setEnum(snapshot.clouds, CloudRenderMode.class, client.options.getCloudRenderMode()::setValue);
+		client.options.fov().set(snapshot.fov);
+		client.options.renderDistance().set(snapshot.renderDistance);
+		client.options.simulationDistance().set(snapshot.simulationDistance);
+		client.options.gamma().set(snapshot.gamma);
+		client.options.ambientOcclusion().set(snapshot.smoothLighting);
+		client.options.bobView().set(snapshot.bobbing);
+		client.options.entityShadows().set(snapshot.entityShadows);
+		//? if >=1.21.11 {
+		setEnum(snapshot.graphics, GraphicsPreset.class, client.options.graphicsPreset()::set);
+		//? } else {
+		/*setEnum(snapshot.graphics, GraphicsStatus.class, client.options.graphicsMode()::set);*/
+		//? }
+		setEnum(snapshot.particles, ParticleStatus.class, client.options.particles()::set);
+		setEnum(snapshot.clouds, CloudStatus.class, client.options.cloudStatus()::set);
 		applyPacks(client, snapshot.resourcePacks);
 		ShaderPacks.restoreState(snapshot.shaderState);
 	}
 
-	public static void applyStateWithFallback(MinecraftClient client, RenderProfile profile, Snapshot baseline) {
+	public static void applyStateWithFallback(Minecraft client, RenderProfile profile, Snapshot baseline) {
 		applyState(client, profile);
 		if (baseline != null && (profile == null || profile.shaderPack == null) && ShaderPacks.wasTouchedInSession()) {
 			ShaderPacks.restoreState(baseline.shaderState);
 		}
 	}
 
-	private static void applyPacks(MinecraftClient client, List<String> packs) {
+	private static void applyPacks(Minecraft client, List<String> packs) {
 		if (packs == null || packs.equals(client.options.resourcePacks)) {
 			return;
 		}
 		silentPackReload = true;
-		client.getResourcePackManager().setEnabledProfiles(packs);
-		client.options.refreshResourcePacks(client.getResourcePackManager());
-		if (client.getOverlay() == null) {
+		client.getResourcePackRepository().setSelected(packs);
+		client.options.updateResourcePacks(client.getResourcePackRepository());
+		if (VersionCompat.overlay(client) == null) {
 			silentPackReload = false;
 		}
 	}
 
-	public static Snapshot snapshot(MinecraftClient client) {
+	public static Snapshot snapshot(Minecraft client) {
 		return new Snapshot(
 				new ArrayList<>(client.options.resourcePacks),
-				client.options.getFov().getValue(),
-				client.options.getViewDistance().getValue(),
-				client.options.getSimulationDistance().getValue(),
-				client.options.getGamma().getValue(),
-				client.options.getAo().getValue(),
-				client.options.getBobView().getValue(),
-				client.options.getEntityShadows().getValue(),
-				client.options.getPreset().getValue().name(),
-				client.options.getParticles().getValue().name(),
-				client.options.getCloudRenderMode().getValue().name(),
+				client.options.fov().get(),
+				client.options.renderDistance().get(),
+				client.options.simulationDistance().get(),
+				client.options.gamma().get(),
+				client.options.ambientOcclusion().get(),
+				client.options.bobView().get(),
+				client.options.entityShadows().get(),
+				//? if >=1.21.11 {
+				client.options.graphicsPreset().get().name(),
+				//? } else {
+				/*client.options.graphicsMode().get().name(),*/
+				//? }
+				client.options.particles().get().name(),
+				client.options.cloudStatus().get().name(),
 				ShaderPacks.captureState());
 	}
 

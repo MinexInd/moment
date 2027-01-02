@@ -1,5 +1,6 @@
 package net.minex.moment.client.replay;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import imgui.ImDrawList;
 import imgui.ImGui;
 import imgui.flag.ImGuiCol;
@@ -8,26 +9,40 @@ import imgui.flag.ImGuiStyleVar;
 import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImString;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.Click;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.screen.TitleScreen;
-import net.minecraft.client.input.KeyInput;
-import net.minecraft.text.Text;
+import net.minecraft.client.Minecraft;
+//? if >=26.1 {
+/*import net.minecraft.client.gui.GuiGraphicsExtractor;*/
+//? } else {
+import net.minecraft.client.gui.GuiGraphics;
+//? }
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.network.chat.Component;
+//? if >=1.21.11 {
 import net.minecraft.util.Util;
+//? } else {
+/*import net.minecraft.Util;*/
+//? }
 import net.minex.moment.client.MomentClient;
 import net.minex.moment.client.MomentHud;
+import net.minex.moment.client.compat.VersionCompat;
 import net.minex.moment.client.export.EncoderProber;
 import net.minex.moment.client.export.ExportSettings;
 import net.minex.moment.client.export.ExportSettingsScreen;
 import net.minex.moment.client.imgui.ImGuiBackend;
 import net.minex.moment.client.imgui.ImGuiScreen;
 import net.minex.moment.client.imgui.ImGuiTheme;
+//? if >=26.3 {
+/*import org.lwjgl.sdl.SDLDialog;
+import org.lwjgl.sdl.SDL_DialogFileCallback;
+import org.lwjgl.sdl.SDL_DialogFileFilter;*/
+//? } else {
 import org.lwjgl.PointerBuffer;
-import org.lwjgl.glfw.GLFW;
-import org.lwjgl.system.MemoryStack;
 import org.lwjgl.util.tinyfd.TinyFileDialogs;
+//? }
+import org.lwjgl.system.MemoryStack;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -112,7 +127,7 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 	private float timelineHeight = EditorTimelinePanel.DEFAULT_HEIGHT;
 
 	public ReplayEditorScreen() {
-		super(Text.translatableWithFallback("moment.editor.title", "Moment Studio"));
+		super(Component.translatableWithFallback("moment.editor.title", "Moment Studio"));
 	}
 
 	public static boolean allowsFreecamInput(Screen screen) {
@@ -130,11 +145,11 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 	protected void init() {
 		ReplayPlayback playback = ReplayManager.active();
 		if (playback == null) {
-			close();
+			onClose();
 			return;
 		}
-		if (!inspectorUserToggled && this.client != null && this.client.getWindow() != null) {
-			inspectorOpen = this.client.getWindow().getFramebufferWidth() >= 700;
+		if (!inspectorUserToggled && this.minecraft != null && this.minecraft.getWindow() != null) {
+			inspectorOpen = this.minecraft.getWindow().getWidth() >= 700;
 		}
 		ReplayProject project = ReplayManager.activeProject();
 		syncFxFields(project);
@@ -145,17 +160,29 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		} else {
 			musicPathBuf.set("");
 		}
+		if (net.minex.moment.client.export.EncoderProber.cachedResult() == null) {
+			//? if >=1.21.11 {
+			net.minecraft.util.Util.ioPool().execute(() -> {
+			//? } else {
+			/*net.minecraft.Util.ioPool().execute(() -> {*/
+			//? }
+				String ffmpeg = net.minex.moment.client.export.FfmpegManager.locate();
+				if (ffmpeg != null) {
+					net.minex.moment.client.export.EncoderProber.probeAsync(ffmpeg);
+				}
+			});
+		}
 	}
 
-	@Override
-	public void render(DrawContext context, int mouseX, int mouseY, float deltaTicks) {
+	//? if >=26.4 {
+	/*@Override
+	public void extractRenderState(GuiGraphicsExtractor context) {
 		ReplayPlayback playback = ReplayManager.active();
-		if (playback == null || this.client == null) {
-			close();
+		if (playback == null || this.minecraft == null) {
+			onClose();
 			return;
 		}
-		// Render embedded 1P GUIs underneath ImGui using MC scaled coordinates matching the ImGui viewport cutout.
-		double scale = this.client.getWindow().getScaleFactor();
+		double scale = this.minecraft.getWindow().getGuiScale();
 		if (scale <= 0.0) scale = 1.0;
 		int embedX = 0;
 		int embedY = cleanPreview ? 0 : (int) Math.round(EditorTopBar.HEIGHT / scale);
@@ -163,14 +190,52 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		int inspScaledW = (cleanPreview || !inspectorOpen) ? 0 : (int) Math.round(inspectorWidth / scale);
 		int embedW = Math.max(1, this.width - inspScaledW);
 		int embedH = Math.max(1, this.height - embedY - dockScaledH);
-		ReplayGuiController.renderEmbeddedInEditor(context, this.client, embedX, embedY, embedW, embedH, deltaTicks);
+		ReplayGuiController.renderEmbeddedInEditor(context, this.minecraft, embedX, embedY, embedW, embedH, 0.0f);
+	}*/
+	//? } else if >=26.1 {
+	/*@Override
+	public void extractRenderState(GuiGraphicsExtractor context, int mouseX, int mouseY, float deltaTicks) {
+		ReplayPlayback playback = ReplayManager.active();
+		if (playback == null || this.minecraft == null) {
+			onClose();
+			return;
+		}
+		double scale = this.minecraft.getWindow().getGuiScale();
+		if (scale <= 0.0) scale = 1.0;
+		int embedX = 0;
+		int embedY = cleanPreview ? 0 : (int) Math.round(EditorTopBar.HEIGHT / scale);
+		int dockScaledH = cleanPreview ? 0 : (int) Math.round(timelineHeight / scale);
+		int inspScaledW = (cleanPreview || !inspectorOpen) ? 0 : (int) Math.round(inspectorWidth / scale);
+		int embedW = Math.max(1, this.width - inspScaledW);
+		int embedH = Math.max(1, this.height - embedY - dockScaledH);
+		ReplayGuiController.renderEmbeddedInEditor(context, this.minecraft, embedX, embedY, embedW, embedH, deltaTicks);
+	}*/
+	//? } else {
+	@Override
+	public void render(GuiGraphics context, int mouseX, int mouseY, float deltaTicks) {
+		ReplayPlayback playback = ReplayManager.active();
+		if (playback == null || this.minecraft == null) {
+			onClose();
+			return;
+		}
+		// Render embedded 1P GUIs underneath ImGui using MC scaled coordinates matching the ImGui viewport cutout.
+		double scale = this.minecraft.getWindow().getGuiScale();
+		if (scale <= 0.0) scale = 1.0;
+		int embedX = 0;
+		int embedY = cleanPreview ? 0 : (int) Math.round(EditorTopBar.HEIGHT / scale);
+		int dockScaledH = cleanPreview ? 0 : (int) Math.round(timelineHeight / scale);
+		int inspScaledW = (cleanPreview || !inspectorOpen) ? 0 : (int) Math.round(inspectorWidth / scale);
+		int embedW = Math.max(1, this.width - inspScaledW);
+		int embedH = Math.max(1, this.height - embedY - dockScaledH);
+		ReplayGuiController.renderEmbeddedInEditor(context, this.minecraft, embedX, embedY, embedW, embedH, deltaTicks);
 	}
+	//? }
 
 	@Override
-	public void buildImGui(MinecraftClient client) {
+	public void buildImGui(Minecraft client) {
 		ReplayPlayback playback = ReplayManager.active();
 		if (playback == null) {
-			close();
+			onClose();
 			return;
 		}
 		float displayW = ImGui.getIO().getDisplaySizeX();
@@ -355,7 +420,7 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 	}
 
 	@Override
-	public boolean mouseClicked(Click click, boolean doubled) {
+	public boolean mouseClicked(MouseButtonEvent click, boolean doubled) {
 		if (cleanPreview) {
 			cleanPreview = false;
 			return true;
@@ -367,7 +432,7 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 			if (click.button() == 0 && doubled) {
 				viewportPendingDrag = false;
 				dragTarget = DragTarget.NONE;
-				ReplayCameraController.toggleSpectatePov(this.client);
+				ReplayCameraController.toggleSpectatePov(this.minecraft);
 				return true;
 			}
 			lastDragX = click.x();
@@ -386,7 +451,7 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 	}
 
 	@Override
-	public boolean mouseDragged(Click click, double deltaX, double deltaY) {
+	public boolean mouseDragged(MouseButtonEvent click, double deltaX, double deltaY) {
 		if (viewportPendingDrag && Math.hypot(click.x() - viewportClickX, click.y() - viewportClickY) >= 3.0) {
 			viewportPendingDrag = false;
 			selectCameraMode(CameraMode.FREECAM);
@@ -406,7 +471,7 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 	}
 
 	@Override
-	public boolean mouseReleased(Click click) {
+	public boolean mouseReleased(MouseButtonEvent click) {
 		viewportPendingDrag = false;
 		if (dragTarget == DragTarget.VIEWPORT_LOOK) {
 			dragTarget = DragTarget.NONE;
@@ -426,10 +491,10 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 	}
 
 	private boolean isInsideViewport(double scaledX, double scaledY) {
-		if (this.client == null || this.client.getWindow() == null) {
+		if (this.minecraft == null || this.minecraft.getWindow() == null) {
 			return false;
 		}
-		double scale = this.client.getWindow().getScaleFactor();
+		double scale = this.minecraft.getWindow().getGuiScale();
 		float fbScaleX = ImGuiBackend.isInitialized() ? ImGui.getIO().getDisplayFramebufferScaleX() : 1.0f;
 		float fbScaleY = ImGuiBackend.isInitialized() ? ImGui.getIO().getDisplayFramebufferScaleY() : 1.0f;
 		double px = (scaledX * scale) / (fbScaleX > 0.0f ? fbScaleX : 1.0f);
@@ -438,28 +503,33 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 	}
 
 	@Override
-	public boolean keyPressed(KeyInput input) {
+	public boolean keyPressed(KeyEvent input) {
 		if (ImGuiBackend.wantsTextInput()) {
 			return false;
 		}
 		ReplayPlayback playback = ReplayManager.active();
 		int key = input.key();
-		boolean ctrl = (input.modifiers() & (GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_SUPER)) != 0;
-		boolean shift = (input.modifiers() & GLFW.GLFW_MOD_SHIFT) != 0;
+		//? if >=26.3 {
+		/*boolean ctrl = input.hasControlDown();
+		boolean shift = input.hasShiftDown();*/
+		//? } else {
+		boolean ctrl = (input.modifiers() & (InputConstants.MOD_CONTROL | InputConstants.MOD_SUPER)) != 0;
+		boolean shift = (input.modifiers() & InputConstants.MOD_SHIFT) != 0;
+		//? }
 
-		if (ctrl && key == GLFW.GLFW_KEY_Z) {
+		if (ctrl && key == InputConstants.KEY_Z) {
 			undoEdit();
 			return true;
 		}
-		if (ctrl && key == GLFW.GLFW_KEY_B) {
+		if (ctrl && key == InputConstants.KEY_B) {
 			splitAtPlayhead();
 			return true;
 		}
-		if (key == GLFW.GLFW_KEY_F1) {
+		if (key == InputConstants.KEY_F1) {
 			cleanPreview = !cleanPreview;
 			return true;
 		}
-		if (key == GLFW.GLFW_KEY_ESCAPE) {
+		if (key == InputConstants.KEY_ESCAPE) {
 			if (addClipPickerOpen || helpOpen) {
 				addClipPickerOpen = false;
 				helpOpen = false;
@@ -469,58 +539,58 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 				cleanPreview = false;
 				return true;
 			}
-			close();
+			onClose();
 			return true;
 		}
-		if ((key == GLFW.GLFW_KEY_SPACE || key == GLFW.GLFW_KEY_J) && playback != null
-				&& !ReplayCameraController.matchesMovementKey(this.client, key)) {
+		if ((key == InputConstants.KEY_SPACE || key == InputConstants.KEY_J) && playback != null
+				&& !ReplayCameraController.matchesMovementKey(this.minecraft, key)) {
 			playback.togglePaused();
 			return true;
 		}
-		if (key == GLFW.GLFW_KEY_O && playback != null && !ReplayCameraController.matchesMovementKey(this.client, key)) {
+		if (key == InputConstants.KEY_O && playback != null && !ReplayCameraController.matchesMovementKey(this.minecraft, key)) {
 			MomentClient.cycleReplaySpeed(playback);
 			return true;
 		}
-		if (key == GLFW.GLFW_KEY_LEFT) {
+		if (key == InputConstants.KEY_LEFT) {
 			nudge(shift ? -100L : -1000L);
 			return true;
 		}
-		if (key == GLFW.GLFW_KEY_RIGHT) {
+		if (key == InputConstants.KEY_RIGHT) {
 			nudge(shift ? 100L : 1000L);
 			return true;
 		}
-		if (key == GLFW.GLFW_KEY_DELETE || key == GLFW.GLFW_KEY_BACKSPACE) {
+		if (key == InputConstants.KEY_DELETE || key == InputConstants.KEY_BACKSPACE) {
 			deleteSelectedItem();
 			return true;
 		}
-		if (ReplayCameraController.matchesMovementKey(this.client, key)) {
+		if (ReplayCameraController.matchesMovementKey(this.minecraft, key)) {
 			return false;
 		}
-		if (key == GLFW.GLFW_KEY_H) {
+		if (key == InputConstants.KEY_H) {
 			toggleHelp();
 			return true;
 		}
-		if (key == GLFW.GLFW_KEY_S || key == GLFW.GLFW_KEY_B) {
+		if (key == InputConstants.KEY_S || key == InputConstants.KEY_B) {
 			splitAtPlayhead();
 			return true;
 		}
-		if (key == GLFW.GLFW_KEY_V) {
+		if (key == InputConstants.KEY_V) {
 			if (shift) {
-				ReplayCameraController.cycleMode(this.client);
+				ReplayCameraController.cycleMode(this.minecraft);
 			} else {
-				ReplayCameraController.toggleSpectatePov(this.client);
+				ReplayCameraController.toggleSpectatePov(this.minecraft);
 			}
 			return true;
 		}
-		if (key == GLFW.GLFW_KEY_M) {
-			close();
+		if (key == InputConstants.KEY_M) {
+			onClose();
 			return true;
 		}
 		return super.keyPressed(input);
 	}
 
 	@Override
-	public void onFilesDropped(List<Path> paths) {
+	public void onFilesDrop(List<Path> paths) {
 		if (paths == null || paths.isEmpty()) {
 			return;
 		}
@@ -678,7 +748,7 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		project.setEffects(new ReplayProject.VisualEffects(fxShake));
 		project.save();
 		if (playback != null) {
-			ReplayManager.applyFrameState(this.client, playback.currentTimeMs());
+			ReplayManager.applyFrameState(this.minecraft, playback.currentTimeMs());
 		}
 	}
 
@@ -716,6 +786,36 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 			}
 		}
 		final String defaultPath = initialPath;
+		//? if >=26.3 {
+		/*try (MemoryStack stack = MemoryStack.stackPush()) {
+			SDL_DialogFileFilter.Buffer filters = SDL_DialogFileFilter.malloc(1, stack);
+			filters.get(0).name(stack.UTF8("Audio files")).pattern(stack.UTF8("mp3;wav;ogg;flac;m4a;aac"));
+			long window = this.minecraft != null && this.minecraft.getWindow() != null
+					? this.minecraft.getWindow().handle() : 0L;
+			SDLDialog.SDL_ShowOpenFileDialog((userdata, filelist, filter) -> {
+				musicDialogOpen = false;
+				if (filelist == 0L || this.minecraft == null) {
+					return;
+				}
+				org.lwjgl.PointerBuffer list = org.lwjgl.system.MemoryUtil.memPointerBuffer(filelist, 1);
+				long first = list.get(0);
+				if (first == 0L) {
+					return;
+				}
+				String picked = org.lwjgl.system.MemoryUtil.memUTF8Safe(first);
+				if (picked != null && !picked.isBlank()) {
+					this.minecraft.execute(() -> {
+						pushUndoSnapshot();
+						musicPathBuf.set(picked);
+						applyMusicPath(picked);
+					});
+				}
+			}, 0L, window, filters, defaultPath, false);
+		} catch (Throwable t) {
+			musicDialogOpen = false;
+			org.slf4j.LoggerFactory.getLogger("moment").warn("music file picker failed: {}", t.toString());
+		}*/
+		//? } else {
 		Thread picker = new Thread(() -> {
 			String selected = null;
 			try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -738,9 +838,9 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 			} finally {
 				musicDialogOpen = false;
 			}
-			if (selected != null && !selected.isBlank() && this.client != null) {
+			if (selected != null && !selected.isBlank() && this.minecraft != null) {
 				final String picked = selected;
-				this.client.execute(() -> {
+				this.minecraft.execute(() -> {
 					pushUndoSnapshot();
 					musicPathBuf.set(picked);
 					applyMusicPath(picked);
@@ -749,6 +849,7 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		}, "moment-music-picker");
 		picker.setDaemon(true);
 		picker.start();
+		//? }
 	}
 
 	void applyMusicTrack() {
@@ -814,7 +915,7 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		} catch (IOException e) {
 			org.slf4j.LoggerFactory.getLogger("moment").warn("could not create music dir {}: {}", dir, e.toString());
 		}
-		Util.getOperatingSystem().open(dir.toFile());
+		VersionCompat.openPath(dir);
 	}
 
 	static List<Path> scanMusicFolder() {
@@ -871,7 +972,7 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 
 	void saveAndRefreshProfile(RenderProfile profile) {
 		RenderProfiles.save(ReplayManager.activeProfileKey(), profile);
-		ReplayManager.refreshKeyframes(this.client);
+		ReplayManager.refreshKeyframes(this.minecraft);
 	}
 
 	static boolean hudGuisEnabled() {
@@ -904,53 +1005,53 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 			syncFxFields(proj);
 			musicPathBuf.set(proj.audioTrack() == null ? "" : proj.audioTrack().filePath());
 			if (playback != null) {
-				ReplayManager.applyFrameState(this.client, playback.currentTimeMs());
+				ReplayManager.applyFrameState(this.minecraft, playback.currentTimeMs());
 			}
 		}
 	}
 
 	void selectCameraMode(CameraMode mode) {
-		ReplayCameraController.setMode(this.client, mode);
+		ReplayCameraController.setMode(this.minecraft, mode);
 	}
 
 	void handleSpectateButton() {
 		if (!ReplayCameraController.isSpectatingPlayer()) {
-			ReplayCameraController.toggleSpectatePov(this.client);
+			ReplayCameraController.toggleSpectatePov(this.minecraft);
 		} else {
 			CameraMode next = ReplayCameraController.isFirstPersonPov()
 					? CameraMode.SPECTATOR_FOLLOW
 					: CameraMode.FIRST_PERSON;
-			ReplayCameraController.setMode(this.client, next);
+			ReplayCameraController.setMode(this.minecraft, next);
 		}
 	}
 
 	void enterFlyMode() {
-		ReplayCameraController.setMode(this.client, CameraMode.FREECAM);
-		if (this.client != null) {
-			this.client.setScreen(null);
+		ReplayCameraController.setMode(this.minecraft, CameraMode.FREECAM);
+		if (this.minecraft != null) {
+			VersionCompat.setScreen(this.minecraft, null);
 		}
 	}
 
 	void openLibrary() {
-		if (this.client == null) return;
-		MinecraftClient mc = this.client;
+		if (this.minecraft == null) return;
+		Minecraft mc = this.minecraft;
 		ImGuiBackend.runAfterFrame(() -> {
 			ReplayManager.stopPlayback(mc);
-			mc.setScreen(new ReplayListScreen(new TitleScreen()));
+			VersionCompat.setScreen(mc, new ReplayListScreen(new TitleScreen()));
 		});
 	}
 
 	void openVisuals() {
-		if (ReplayManager.active() == null || this.client == null) return;
-		this.client.setScreen(new RenderSettingsScreen(this,
+		if (ReplayManager.active() == null || this.minecraft == null) return;
+		VersionCompat.setScreen(this.minecraft, new RenderSettingsScreen(this,
 				ReplayManager.activeFile(), ReplayManager.activeProfileKey(), -1L, ReplayManager.activeProject()));
 	}
 
 	void openExport() {
 		ReplayPlayback playback = ReplayManager.active();
 		ReplayProject project = ReplayManager.activeProject();
-		if (playback == null || ReplayManager.activeFile() == null || this.client == null) return;
-		this.client.setScreen(new ExportSettingsScreen(this, ReplayManager.activeFile(), playback.durationMs(), project));
+		if (playback == null || ReplayManager.activeFile() == null || this.minecraft == null) return;
+		VersionCompat.setScreen(this.minecraft, new ExportSettingsScreen(this, ReplayManager.activeFile(), playback.durationMs(), project));
 	}
 
 	void quickToggleShader() {
@@ -993,9 +1094,9 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		ReplayPlayback pb = ReplayManager.active();
 		ReplayProject proj = ReplayManager.activeProject();
 		if (pb == null || proj == null) return;
-		if (this.client != null && !ReplayCameraController.isFreecam()) {
-			ReplayCameraController.setMode(this.client, CameraMode.FREECAM);
-			ReplayCameraController.ensureFreecamSpawned(this.client);
+		if (this.minecraft != null && !ReplayCameraController.isFreecam()) {
+			ReplayCameraController.setMode(this.minecraft, CameraMode.FREECAM);
+			ReplayCameraController.ensureFreecamSpawned(this.minecraft);
 		}
 		pushUndoSnapshot();
 		CameraPath.Easing easing = CameraPath.Easing.SMOOTH;
@@ -1092,14 +1193,14 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		pickerLoading = true;
 		addClipPickerOpen = true;
 		modalsNeedOpen = true;
-		MinecraftClient mc = this.client;
+		Minecraft mc = this.minecraft;
 		java.util.concurrent.CompletableFuture.supplyAsync(() -> {
 			try {
 				return ReplayFiles.scan().stream().filter(ReplayEntry::playable).toList();
 			} catch (IOException e) {
 				return List.<ReplayEntry>of();
 			}
-		}, Util.getIoWorkerExecutor()).whenComplete((entries, err) -> {
+		}, Util.ioPool()).whenComplete((entries, err) -> {
 			if (mc == null) {
 				pickerLoading = false;
 				return;
@@ -1288,7 +1389,7 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		dragTarget = DragTarget.AUDIO_OFFSET;
 	}
 
-	void beginPlayheadScrub(MinecraftClient client, ReplayPlayback playback, ReplayProject project, long relMs) {
+	void beginPlayheadScrub(Minecraft client, ReplayPlayback playback, ReplayProject project, long relMs) {
 		dragTarget = DragTarget.PLAYHEAD;
 		scrubTargetRelMs = relMs;
 		if (project == null || !project.hasMultipleRecordings()) {
@@ -1300,7 +1401,7 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		lastScrubSeekMs = System.currentTimeMillis();
 	}
 
-	void updatePlayheadScrub(MinecraftClient client, ReplayPlayback playback, ReplayProject project, long relMs) {
+	void updatePlayheadScrub(Minecraft client, ReplayPlayback playback, ReplayProject project, long relMs) {
 		scrubTargetRelMs = relMs;
 		if (project == null || !project.hasMultipleRecordings()) {
 			long nowMs = System.currentTimeMillis();
@@ -1312,7 +1413,7 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		}
 	}
 
-	void finishTimelineDrag(MinecraftClient client, ReplayPlayback playback, ReplayProject project) {
+	void finishTimelineDrag(Minecraft client, ReplayPlayback playback, ReplayProject project) {
 		if (dragTarget == DragTarget.PLAYHEAD && playback != null && scrubTargetRelMs >= 0L) {
 			long relTarget = scrubTargetRelMs;
 			scrubTargetRelMs = -1L;
@@ -1352,11 +1453,11 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 				if (!segRec.isBlank() && !segRec.equals(curRec)) {
 					Path nextFile = ReplayFiles.resolveRecording(segRec);
 					if (nextFile != null) {
-						ReplayManager.switchProjectRecording(this.client, nextFile, targetSrcMs, true);
+						ReplayManager.switchProjectRecording(this.minecraft, nextFile, targetSrcMs, true);
 						return;
 					}
 				}
-				ReplayManager.seek(this.client, targetSrcMs);
+				ReplayManager.seek(this.minecraft, targetSrcMs);
 				return;
 			}
 			cursor += segOut;
@@ -1422,7 +1523,7 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		if (playback == null) return;
 		long target = Math.max(playback.clipOriginMs(), Math.min(playback.clipEndMs(), playback.clockMs() + deltaMs));
 		keepPlayheadInView(playback.clipRelativeMs(target), Math.max(1L, playback.clipDurationMs()));
-		MinecraftClient mc = this.client;
+		Minecraft mc = this.minecraft;
 		ImGuiBackend.runAfterFrame(() -> ReplayManager.seek(mc, target));
 	}
 
@@ -1443,7 +1544,7 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		long origin = playback.clipOriginMs();
 		long target = project == null ? origin : Math.max(origin, project.trimInMs());
 		keepPlayheadInView(playback.clipRelativeMs(target), Math.max(1L, playback.clipDurationMs()));
-		MinecraftClient mc = this.client;
+		Minecraft mc = this.minecraft;
 		ImGuiBackend.runAfterFrame(() -> ReplayManager.seek(mc, target));
 	}
 
@@ -1454,7 +1555,7 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 		long clipEnd = playback.clipEndMs();
 		long target = project == null ? clipEnd : Math.min(clipEnd, project.effectiveOutMs(clipEnd));
 		keepPlayheadInView(playback.clipRelativeMs(target), Math.max(1L, playback.clipDurationMs()));
-		MinecraftClient mc = this.client;
+		Minecraft mc = this.minecraft;
 		ImGuiBackend.runAfterFrame(() -> ReplayManager.seek(mc, target));
 	}
 
@@ -1469,7 +1570,7 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 			fovOverrideEnabled = profile.fov != null;
 			fovOverrideValue = profile.fov != null
 					? profile.fov
-					: (this.client != null && this.client.options != null ? this.client.options.getFov().getValue() : 70.0f);
+					: (this.minecraft != null && this.minecraft.options != null ? this.minecraft.options.fov().get() : 70.0f);
 			timeOverrideEnabled = profile.timeOfDay != null;
 			if (profile.timeOfDay != null) {
 				timeOverrideValue = profile.timeOfDay % 24000L;
@@ -1477,11 +1578,11 @@ public final class ReplayEditorScreen extends ImGuiScreen {
 			gammaOverrideEnabled = profile.gamma != null;
 			gammaOverrideValue = profile.gamma != null
 					? Math.max(0.0, Math.min(1.0, profile.gamma))
-					: (this.client != null && this.client.options != null
-							? Math.max(0.0, Math.min(1.0, this.client.options.getGamma().getValue())) : 0.5);
-		} else if (this.client != null && this.client.options != null) {
-			fovOverrideValue = this.client.options.getFov().getValue();
-			gammaOverrideValue = Math.max(0.0, Math.min(1.0, this.client.options.getGamma().getValue()));
+					: (this.minecraft != null && this.minecraft.options != null
+							? Math.max(0.0, Math.min(1.0, this.minecraft.options.gamma().get())) : 0.5);
+		} else if (this.minecraft != null && this.minecraft.options != null) {
+			fovOverrideValue = this.minecraft.options.fov().get();
+			gammaOverrideValue = Math.max(0.0, Math.min(1.0, this.minecraft.options.gamma().get()));
 		}
 	}
 

@@ -1,8 +1,12 @@
 package net.minex.moment.client.mixin;
 
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.Mouse;
-import net.minecraft.client.input.MouseInput;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.MouseHandler;
+import net.minecraft.client.input.MouseButtonInfo;
+import net.minex.moment.client.compat.VersionCompat;
+//? if >=26.3 {
+/*import net.minex.moment.client.imgui.ImGuiBackend;*/
+//? }
 import net.minex.moment.client.replay.ReplayCameraController;
 import net.minex.moment.client.replay.ReplayGuiController;
 import net.minex.moment.client.replay.ReplayManager;
@@ -14,58 +18,68 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /** Routes mouse look and scroll wheel to Freecam during replay playback. */
-@Mixin(Mouse.class)
+@Mixin(MouseHandler.class)
 public class MouseMixin {
-	@Shadow @Final private MinecraftClient client;
-	@Shadow private double cursorDeltaX;
-	@Shadow private double cursorDeltaY;
+	@Shadow @Final private Minecraft minecraft;
+	@Shadow private double accumulatedDX;
+	@Shadow private double accumulatedDY;
 
-	@Inject(method = "updateMouse(D)V", at = @At("HEAD"), cancellable = true)
+	@Inject(method = "turnPlayer(D)V", at = @At("HEAD"), cancellable = true)
 	private void moment$handleReplayLook(double timeDelta, CallbackInfo ci) {
-		if (!ReplayManager.isActive() || client.currentScreen != null) {
+		if (!ReplayManager.isActive() || VersionCompat.screen(minecraft) != null) {
 			return;
 		}
 		if (ReplayCameraController.isFreecam()) {
-			double sens = client.options.getMouseSensitivity().getValue() * 0.6 + 0.2;
+			double sens = minecraft.options.sensitivity().get() * 0.6 + 0.2;
 			double mult = sens * sens * sens * 8.0;
-			double dx = cursorDeltaX * mult;
-			double dy = cursorDeltaY * mult;
-			if (client.options.getInvertMouseY().getValue()) {
+			double dx = accumulatedDX * mult;
+			double dy = accumulatedDY * mult;
+			if (minecraft.options.invertMouseY().get()) {
 				dy = -dy;
 			}
 			ReplayCameraController.onMouseLook(dx, dy);
-			cursorDeltaX = 0.0;
-			cursorDeltaY = 0.0;
+			accumulatedDX = 0.0;
+			accumulatedDY = 0.0;
 			ci.cancel();
 		} else {
-			cursorDeltaX = 0.0;
-			cursorDeltaY = 0.0;
+			accumulatedDX = 0.0;
+			accumulatedDY = 0.0;
 			ci.cancel();
 		}
 	}
 
-	@Inject(method = "onMouseButton(JLnet/minecraft/client/input/MouseInput;I)V", at = @At("HEAD"), cancellable = true)
-	private void moment$blockClicksOnReplayedScreen(long window, MouseInput input, int action, CallbackInfo ci) {
+	@Inject(method = "onButton(JLnet/minecraft/client/input/MouseButtonInfo;I)V", at = @At("HEAD"), cancellable = true)
+	private void moment$blockClicksOnReplayedScreen(long window, MouseButtonInfo input, int action, CallbackInfo ci) {
+		//? if >=26.3 {
+		/*if (window == minecraft.getWindow().handle() && input != null) {
+			ImGuiBackend.onSdlMouseButton(input.button(), action);
+		}*/
+		//? }
 		if (ReplayManager.isActive()
-				&& window == client.getWindow().getHandle()
-				&& ReplayGuiController.isReplayedScreen(client.currentScreen)) {
+				&& window == minecraft.getWindow().handle()
+				&& ReplayGuiController.isReplayedScreen(VersionCompat.screen(minecraft))) {
 			ci.cancel();
 		}
 	}
 
-	@Inject(method = "onMouseScroll(JDD)V", at = @At("HEAD"), cancellable = true)
+	@Inject(method = "onScroll(JDD)V", at = @At("HEAD"), cancellable = true)
 	private void moment$handleFreecamSpeedScroll(long window, double horizontal, double vertical, CallbackInfo ci) {
+		//? if >=26.3 {
+		/*if (window == minecraft.getWindow().handle()) {
+			ImGuiBackend.onSdlScroll(horizontal, vertical);
+		}*/
+		//? }
 		if (!ReplayManager.isActive()) {
 			return;
 		}
-		if (window == client.getWindow().getHandle() && ReplayGuiController.isReplayedScreen(client.currentScreen)) {
+		if (window == minecraft.getWindow().handle() && ReplayGuiController.isReplayedScreen(VersionCompat.screen(minecraft))) {
 			ci.cancel();
 			return;
 		}
-		if (client.currentScreen != null) {
+		if (VersionCompat.screen(minecraft) != null) {
 			return;
 		}
-		if (window == client.getWindow().getHandle() && ReplayCameraController.isFreecam()) {
+		if (window == minecraft.getWindow().handle() && ReplayCameraController.isFreecam()) {
 			ReplayCameraController.onMouseScroll(vertical);
 			ci.cancel();
 		}

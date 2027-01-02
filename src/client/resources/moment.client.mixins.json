@@ -18,6 +18,7 @@
 		"GameRendererMixin",
 		"GameRendererOverlayAccessor",
 		"GameRendererSeekMixin",
+		"GuiScreenCaptureMixin",
 		"HeldItemRendererAccessor",
 		"HeldItemRendererMixin",
 		"InGameHudMixin",

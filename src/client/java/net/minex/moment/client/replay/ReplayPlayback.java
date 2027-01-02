@@ -3,20 +3,21 @@ package net.minex.moment.client.replay;
 import com.mojang.authlib.GameProfile;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.network.ClientConfigurationNetworkHandler;
-import net.minecraft.client.network.ClientConnectionState;
-import net.minecraft.client.network.ClientPlayNetworkHandler;
-import net.minecraft.client.network.ServerInfo;
-import net.minecraft.client.session.telemetry.TelemetrySender;
-import net.minecraft.client.session.telemetry.WorldSession;
-import net.minecraft.client.world.ClientChunkLoadProgress;
-import net.minecraft.network.handler.NetworkStateTransitions;
-import net.minecraft.network.state.ConfigurationStates;
-import net.minecraft.registry.DynamicRegistryManager;
-import net.minecraft.resource.featuretoggle.FeatureFlags;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientConfigurationPacketListenerImpl;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.multiplayer.CommonListenerCookie;
+import net.minecraft.client.multiplayer.LevelLoadTracker;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.telemetry.TelemetryEventSender;
+import net.minecraft.client.telemetry.WorldSessionTelemetryManager;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.UnconfiguredPipelineHandler;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.configuration.ConfigurationProtocols;
 import net.minecraft.server.ServerLinks;
-import net.minecraft.text.Text;
+import net.minecraft.world.flag.FeatureFlags;
+import net.minex.moment.client.compat.VersionCompat;
 import net.minex.moment.rec.MomentFormat;
 import net.minex.moment.rec.MomentReader;
 
@@ -28,8 +29,8 @@ import java.util.UUID;
 
 /**
  * Plays a .moment recording inside the running client. Configuration frames go
- * through the real {@link ClientConfigurationNetworkHandler}, which hands over
- * to a real {@link ClientPlayNetworkHandler} and builds the world the same way
+ * through the real {@link ClientConfigurationPacketListenerImpl}, which hands over
+ * to a real {@link ClientPacketListener} and builds the world the same way
  * a join does. Play frames are then released in recorded time order.
  */
 public final class ReplayPlayback {
@@ -38,7 +39,7 @@ public final class ReplayPlayback {
 	private static final int MAX_DETERMINISTIC_TICKS_PER_STEP = 2_000;
 	private static final long CATCHUP_SUPPRESS_LAG_MS = 250L;
 
-	private final MinecraftClient client;
+	private final Minecraft client;
 	private final Path file;
 	private final MomentReader reader;
 	private final FrameCursor cursor;
@@ -71,7 +72,7 @@ public final class ReplayPlayback {
 	private boolean stopped;
 	private Throwable failure;
 
-	private ReplayPlayback(MinecraftClient client, Path file) throws IOException {
+	private ReplayPlayback(Minecraft client, Path file) throws IOException {
 		this.client = client;
 		this.file = file;
 		this.reader = new MomentReader(file);
@@ -90,19 +91,19 @@ public final class ReplayPlayback {
 		this.recordingEndMs = endMs;
 		this.connection = new ReplayConnection();
 		this.channel = new EmbeddedChannel(
-				new NetworkStateTransitions.InboundConfigurer(),
-				new NetworkStateTransitions.OutboundConfigurer(),
+				new UnconfiguredPipelineHandler.Inbound(),
+				new UnconfiguredPipelineHandler.Outbound(),
 				connection);
 
-		ClientConfigurationNetworkHandler configuration =
-				new ClientConfigurationNetworkHandler(client, connection, connectionState(client));
-		connection.transitionInbound(ConfigurationStates.S2C, configuration);
+		ClientConfigurationPacketListenerImpl configuration =
+				new ClientConfigurationPacketListenerImpl(client, connection, connectionState(client));
+		connection.setupInboundProtocol(ConfigurationProtocols.CLIENTBOUND, configuration);
 		this.playStartMs = bootConfiguration();
 		this.lastFrameMs = playStartMs;
 		this.lastWallNanos = System.nanoTime();
 	}
 
-	public static ReplayPlayback open(MinecraftClient client, Path file) throws IOException {
+	public static ReplayPlayback open(Minecraft client, Path file) throws IOException {
 		return new ReplayPlayback(client, file);
 	}
 
@@ -121,7 +122,7 @@ public final class ReplayPlayback {
 				framesApplied++;
 				lastFrameMs = frame.tRelMs();
 				lastT = frame.tRelMs();
-				if (connection.getPacketListener() instanceof ClientPlayNetworkHandler) {
+				if (connection.getPacketListener() instanceof ClientPacketListener) {
 					return lastT;
 				}
 			}
@@ -248,7 +249,7 @@ public final class ReplayPlayback {
 		}
 	}
 
-	public boolean stepDeterministicTo(double targetMs, MinecraftClient client) throws IOException {
+	public boolean stepDeterministicTo(double targetMs, Minecraft client) throws IOException {
 		if (stopped) {
 			return false;
 		}
@@ -263,9 +264,9 @@ public final class ReplayPlayback {
 
 		long prevTick = (long) Math.floor(currentTimeMs / 50.0);
 		long nextTick = (long) Math.floor(targetMs / 50.0);
-		MinecraftClient effectiveClient = client != null ? client : this.client;
+		Minecraft effectiveClient = client != null ? client : this.client;
 
-		if (client != null && client.world != null) {
+		if (client != null && client.level != null) {
 			long ticksToRun = Math.min(MAX_DETERMINISTIC_TICKS_PER_STEP, Math.max(0L, nextTick - prevTick));
 			for (long i = 1; i <= ticksToRun; i++) {
 				double tickMs = Math.min(targetMs, (prevTick + i) * 50.0);
@@ -279,28 +280,36 @@ public final class ReplayPlayback {
 				ReplayPlayerController.applyAt(effectiveClient, this, tickMs);
 				ReplayGuiController.applyAt(effectiveClient, this, tickMs);
 
-				client.world.tick(() -> true);
-				client.world.tickEntities();
+				client.level.tick(() -> true);
+				client.level.tickEntities();
 				if (effectiveClient != null && effectiveClient.player != null) {
 					ReplayPlayerController.tickInventoryItemAnimations(effectiveClient.player);
 				}
-				if (client.particleManager != null) {
-					client.particleManager.tick();
+				if (client.particleEngine != null) {
+					client.particleEngine.tick();
 				}
-				if (client.inGameHud != null) {
-					client.inGameHud.tick(false);
+				if (client.gui != null) {
+					//? if >=26.2 {
+					/*client.gui.tick();*/
+					//? } else {
+					client.gui.tick(false);
+					//? }
 				}
+				//? if <26.3 {
 				if (client.getTextureManager() != null) {
 					client.getTextureManager().tick();
 				}
+				//? }
 				if (client.gameRenderer != null) {
 					client.gameRenderer.tick();
-					if (client.worldRenderer != null) {
-						client.worldRenderer.tick(client.gameRenderer.getCamera());
+					//? if <26.1 {
+					if (client.levelRenderer != null) {
+						client.levelRenderer.tick(VersionCompat.mainCamera(client));
 					}
+					//? }
 				}
-				if (client.currentScreen != null && ReplayGuiController.isReplayedScreen(client.currentScreen)) {
-					client.currentScreen.tick();
+				if (VersionCompat.screen(client) != null && ReplayGuiController.isReplayedScreen(VersionCompat.screen(client))) {
+					VersionCompat.screen(client).tick();
 				}
 			}
 		}
@@ -316,7 +325,7 @@ public final class ReplayPlayback {
 		return !(duration <= 0.0 && ended);
 	}
 
-	private void pumpFramesUpTo(long targetFrameT, double duration, double targetMs, MinecraftClient effectiveClient) throws IOException {
+	private void pumpFramesUpTo(long targetFrameT, double duration, double targetMs, Minecraft effectiveClient) throws IOException {
 		while (!isChannelClosed()) {
 			MomentReader.Frame frame = cursor.peek();
 			if (frame == null) {
@@ -415,7 +424,7 @@ public final class ReplayPlayback {
 	}
 
 	public boolean isChannelClosed() {
-		return stopped || !connection.isOpen() || !channel.isOpen();
+		return stopped || !connection.isConnected() || !channel.isOpen();
 	}
 
 	private void feed(MomentReader.Frame frame) throws IOException {
@@ -441,8 +450,8 @@ public final class ReplayPlayback {
 		}
 		stopped = true;
 		try {
-			if (connection.isOpen()) {
-				connection.disconnect(Text.translatable("moment.replay.end"));
+			if (connection.isConnected()) {
+				connection.disconnect(Component.translatable("moment.replay.end"));
 				connection.handleDisconnection();
 			}
 		} finally {
@@ -458,16 +467,20 @@ public final class ReplayPlayback {
 		}
 	}
 
-	private static ClientConnectionState connectionState(MinecraftClient client) {
-		UUID uuid = client.getSession().getUuidOrNull();
-		GameProfile profile = new GameProfile(uuid == null ? new UUID(0L, 0L) : uuid, client.getSession().getUsername());
-		ServerInfo serverInfo = new ServerInfo("Moment Replay", "moment:replay", ServerInfo.ServerType.OTHER);
-		return new ClientConnectionState(
-				new ClientChunkLoadProgress(),
+	private static CommonListenerCookie connectionState(Minecraft client) {
+		UUID uuid = client.getUser().getProfileId();
+		GameProfile profile = new GameProfile(uuid == null ? new UUID(0L, 0L) : uuid, client.getUser().getName());
+		ServerData serverInfo = new ServerData("Moment Replay", "moment:replay", ServerData.Type.OTHER);
+		return new CommonListenerCookie(
+				new LevelLoadTracker(),
 				profile,
-				new WorldSession(TelemetrySender.NOOP, false, null, null),
-				DynamicRegistryManager.EMPTY,
-				FeatureFlags.DEFAULT_ENABLED_FEATURES,
+				//? if >=26.2 {
+				/*new WorldSessionTelemetryManager(TelemetryEventSender.DISABLED, false, null, null, null),*/
+				//? } else {
+				new WorldSessionTelemetryManager(TelemetryEventSender.DISABLED, false, null, null),
+				//? }
+				RegistryAccess.EMPTY,
+				FeatureFlags.DEFAULT_FLAGS,
 				null,
 				serverInfo,
 				null,
@@ -476,7 +489,12 @@ public final class ReplayPlayback {
 				Map.of(),
 				ServerLinks.EMPTY,
 				Map.of(),
+				//? if >=26.4 {
+				/*true,
+				net.minecraft.commands.SuggestionBox.EMPTY);*/
+				//? } else {
 				true);
+				//? }
 	}
 
 	private static long lastSegmentEnd(MomentReader reader) {
@@ -565,9 +583,9 @@ public final class ReplayPlayback {
 	}
 
 	private static void stopAllSoundsQuietly() {
-		MinecraftClient client = MinecraftClient.getInstance();
+		Minecraft client = Minecraft.getInstance();
 		if (client != null && client.getSoundManager() != null) {
-			client.getSoundManager().stopAll();
+			client.getSoundManager().stop();
 		}
 	}
 

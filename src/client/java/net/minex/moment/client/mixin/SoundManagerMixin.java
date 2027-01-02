@@ -1,12 +1,13 @@
 package net.minex.moment.client.mixin;
 
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.sound.SoundInstance;
-import net.minecraft.client.sound.SoundManager;
-import net.minecraft.client.sound.SoundSystem;
-import net.minecraft.client.sound.TickableSoundInstance;
-import net.minecraft.sound.SoundCategory;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.resources.sounds.SoundInstance;
+import net.minecraft.client.resources.sounds.TickableSoundInstance;
+import net.minecraft.client.sounds.SoundEngine;
+import net.minecraft.client.sounds.SoundManager;
+import net.minecraft.sounds.SoundSource;
 import net.minex.moment.capture.ClientboundCapture;
+import net.minex.moment.client.compat.VersionCompat;
 import net.minex.moment.client.export.ReplayExporter;
 import net.minex.moment.client.replay.ReplayGuiController;
 import net.minex.moment.client.replay.ReplayManager;
@@ -27,17 +28,17 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(SoundManager.class)
 public class SoundManagerMixin {
 	@Unique
-	private static boolean moment$shouldSuppressReplaySound(MinecraftClient client, SoundInstance sound, boolean checkDedup) {
+	private static boolean moment$shouldSuppressReplaySound(Minecraft client, SoundInstance sound, boolean checkDedup) {
 		if (ReplayManager.isSeeking()) {
 			return true;
 		}
 		if (!ReplayManager.isActive()) {
 			return false;
 		}
-		boolean isModUiSound = sound.getCategory() == SoundCategory.UI
+		boolean isModUiSound = sound.getSource() == SoundSource.UI
 				&& client != null
-				&& client.currentScreen != null
-				&& !ReplayGuiController.isReplayedScreen(client.currentScreen);
+				&& VersionCompat.screen(client) != null
+				&& !ReplayGuiController.isReplayedScreen(VersionCompat.screen(client));
 		if (isModUiSound) {
 			return false;
 		}
@@ -50,26 +51,26 @@ public class SoundManagerMixin {
 	}
 
 	@Inject(
-			method = "play(Lnet/minecraft/client/sound/SoundInstance;)Lnet/minecraft/client/sound/SoundSystem$PlayResult;",
+			method = "play(Lnet/minecraft/client/resources/sounds/SoundInstance;)Lnet/minecraft/client/sounds/SoundEngine$PlayResult;",
 			at = @At("HEAD"),
 			cancellable = true
 	)
-	private void moment$onPlay(SoundInstance sound, CallbackInfoReturnable<SoundSystem.PlayResult> cir) {
+	private void moment$onPlay(SoundInstance sound, CallbackInfoReturnable<SoundEngine.PlayResult> cir) {
 		if (sound == null) {
 			return;
 		}
-		MinecraftClient client = MinecraftClient.getInstance();
+		Minecraft client = Minecraft.getInstance();
 		if (ReplayExporter.onSoundPlayed(client, sound)) {
-			cir.setReturnValue(SoundSystem.PlayResult.NOT_STARTED);
+			cir.setReturnValue(SoundEngine.PlayResult.NOT_STARTED);
 			return;
 		}
 		if (moment$shouldSuppressReplaySound(client, sound, true)) {
-			cir.setReturnValue(SoundSystem.PlayResult.NOT_STARTED);
+			cir.setReturnValue(SoundEngine.PlayResult.NOT_STARTED);
 		}
 	}
 
 	@Inject(
-			method = "play(Lnet/minecraft/client/sound/SoundInstance;I)V",
+			method = "playDelayed(Lnet/minecraft/client/resources/sounds/SoundInstance;I)V",
 			at = @At("HEAD"),
 			cancellable = true
 	)
@@ -77,7 +78,7 @@ public class SoundManagerMixin {
 		if (sound == null) {
 			return;
 		}
-		MinecraftClient client = MinecraftClient.getInstance();
+		Minecraft client = Minecraft.getInstance();
 		if (ReplayExporter.onSoundPlayed(client, sound, delay)) {
 			ci.cancel();
 			return;
@@ -88,7 +89,7 @@ public class SoundManagerMixin {
 	}
 
 	@Inject(
-			method = "playNextTick(Lnet/minecraft/client/sound/TickableSoundInstance;)V",
+			method = "queueTickingSound(Lnet/minecraft/client/resources/sounds/TickableSoundInstance;)V",
 			at = @At("HEAD"),
 			cancellable = true
 	)
@@ -96,21 +97,21 @@ public class SoundManagerMixin {
 		if (sound == null) {
 			return;
 		}
-		MinecraftClient client = MinecraftClient.getInstance();
+		Minecraft client = Minecraft.getInstance();
 		if (ReplayExporter.isExporting() || moment$shouldSuppressReplaySound(client, sound, false)) {
 			ci.cancel();
 		}
 	}
 
 	@Inject(
-			method = "play(Lnet/minecraft/client/sound/SoundInstance;)Lnet/minecraft/client/sound/SoundSystem$PlayResult;",
+			method = "play(Lnet/minecraft/client/resources/sounds/SoundInstance;)Lnet/minecraft/client/sounds/SoundEngine$PlayResult;",
 			at = @At("RETURN")
 	)
-	private void moment$afterPlay(SoundInstance sound, CallbackInfoReturnable<SoundSystem.PlayResult> cir) {
+	private void moment$afterPlay(SoundInstance sound, CallbackInfoReturnable<SoundEngine.PlayResult> cir) {
 		if (sound == null || ReplayManager.isActive() || ReplayManager.isSeeking() || ReplayExporter.isExporting()) {
 			return;
 		}
-		if (cir.getReturnValue() == SoundSystem.PlayResult.NOT_STARTED) {
+		if (cir.getReturnValue() == SoundEngine.PlayResult.NOT_STARTED) {
 			return;
 		}
 		if (ReplayPlayerController.isInS2CSoundPacket()) {

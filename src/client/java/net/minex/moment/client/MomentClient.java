@@ -2,38 +2,52 @@ package net.minex.moment.client;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
+//? if >=26.1 {
+/*import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.minecraft.client.gui.GuiGraphicsExtractor;*/
+//? } else {
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.minecraft.client.gui.GuiGraphics;
+//? }
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
-import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.Click;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.ConfirmScreen;
-import net.minecraft.client.gui.screen.GameMenuScreen;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.screen.TitleScreen;
-import net.minecraft.client.gui.widget.ButtonWidget;
-import net.minecraft.client.gui.widget.SliderWidget;
-import net.minecraft.client.network.ServerInfo;
-import net.minecraft.client.option.KeyBinding;
-import net.minecraft.client.util.InputUtil;
-import net.minecraft.registry.DynamicRegistryManager;
-import net.minecraft.server.integrated.IntegratedServer;
-import net.minecraft.text.Text;
-import net.minecraft.util.Identifier;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.AbstractSliderButton;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.screens.PauseScreen;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.chat.Component;
+//? if >=1.21.11 {
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.Util;
+//? } else {
+/*import net.minecraft.resources.ResourceLocation;*/
+/*import net.minecraft.Util;*/
+//? }
 import net.minex.moment.capture.CaptureConfig;
 import net.minex.moment.capture.CaptureContextProvider;
 import net.minex.moment.capture.CaptureSession;
 import net.minex.moment.capture.ClientboundCapture;
+import net.minex.moment.client.compat.VersionCompat;
 import net.minex.moment.client.export.ExportSettingsScreen;
 import net.minex.moment.client.export.ReplayExporter;
 import net.minex.moment.client.imgui.ImGuiBackend;
@@ -49,7 +63,6 @@ import net.minex.moment.client.replay.ReplayPlayerController;
 import net.minex.moment.client.replay.ReplayProject;
 import net.minex.moment.client.replay.MomentSettingsScreen;
 import net.minex.moment.replay.ReplayProof;
-import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -57,6 +70,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 public class MomentClient implements ClientModInitializer {
 	private static final Logger LOGGER = LoggerFactory.getLogger("moment");
@@ -110,11 +124,15 @@ public class MomentClient implements ClientModInitializer {
 		}
 	}
 
-	private static final KeyBinding.Category MOMENT_CATEGORY =
-			KeyBinding.Category.create(Identifier.of("moment", "controls"));
+	private static final KeyMapping.Category MOMENT_CATEGORY =
+			//? if >=1.21.11 {
+			KeyMapping.Category.register(Identifier.fromNamespaceAndPath("moment", "controls"));
+			//? } else {
+			/*KeyMapping.Category.register(ResourceLocation.fromNamespaceAndPath("moment", "controls"));*/
+			//? }
 	private static String lastDimension = "";
 	private static MomentSettings settings = MomentSettings.DEFAULT;
-	private static KeyBinding recordKey;
+	private static KeyMapping recordKey;
 	private static boolean shiftHeldPrevTick;
 
 	public static MomentSettings settings() {
@@ -126,7 +144,7 @@ public class MomentClient implements ClientModInitializer {
 		if (recordKey == null || recordKey.isUnbound()) {
 			return "Shift+R";
 		}
-		String label = recordKey.getBoundKeyLocalizedText().getString();
+		String label = recordKey.getTranslatedKeyMessage().getString();
 		return (label == null || label.isBlank()) ? "F7" : label;
 	}
 
@@ -139,11 +157,24 @@ public class MomentClient implements ClientModInitializer {
 		saveSettings();
 	}
 
+	private static KeyMapping registerKey(String translationKey, int keyCode) {
+		//? if >=26.3 {
+		/*KeyMapping mapping = new KeyMapping(translationKey, InputConstants.Type.KEYBOARD, keyCode, MOMENT_CATEGORY);*/
+		//? } else {
+		KeyMapping mapping = new KeyMapping(translationKey, InputConstants.Type.KEYSYM, keyCode, MOMENT_CATEGORY);
+		//? }
+		//? if >=26.1 {
+		/*return KeyMappingHelper.registerKeyMapping(mapping);*/
+		//? } else {
+		return KeyBindingHelper.registerKeyBinding(mapping);
+		//? }
+	}
+
 	@Override
 	public void onInitializeClient() {
 		loadSettings();
 		ClientboundCapture.setConfig(settings.toCaptureConfig());
-		ClientboundCapture.setContextProvider(() -> currentContext(MinecraftClient.getInstance()));
+		ClientboundCapture.setContextProvider(() -> currentContext(Minecraft.getInstance()));
 		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
 			ImGuiBackend.shutdown();
 			ReplayManager.restoreOnShutdown(client);
@@ -158,32 +189,20 @@ public class MomentClient implements ClientModInitializer {
 				ClientboundCapture.onWorldDisconnect();
 			}
 		});
-		Util.getIoWorkerExecutor().execute(ClientboundCapture::recoverOrphanedRecordingsOnce);
+		Util.ioPool().execute(ClientboundCapture::recoverOrphanedRecordingsOnce);
 
-		recordKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.toggle", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F7, MOMENT_CATEGORY));
-		KeyBinding bookmarkKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.bookmark", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F8, MOMENT_CATEGORY));
-		KeyBinding shadowClipKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.shadow_clip", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F9, MOMENT_CATEGORY));
-		KeyBinding libraryKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.replays", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F10, MOMENT_CATEGORY));
-		KeyBinding recordChordKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.toggle_shift", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, MOMENT_CATEGORY));
-		KeyBinding editorKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.replay_editor", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_M, MOMENT_CATEGORY));
-		KeyBinding freecamKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.camera_mode", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_V, MOMENT_CATEGORY));
-		KeyBinding pauseKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.replay_pause", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_J, MOMENT_CATEGORY));
-		KeyBinding speedKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.replay_speed", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_O, MOMENT_CATEGORY));
-		KeyBinding rollLeftKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.roll_left", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, MOMENT_CATEGORY));
-		KeyBinding rollRightKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.roll_right", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, MOMENT_CATEGORY));
-		KeyBinding rollResetKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-				"key.moment.roll_reset", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, MOMENT_CATEGORY));
+		recordKey = registerKey("key.moment.toggle", InputConstants.KEY_F7);
+		KeyMapping bookmarkKey = registerKey("key.moment.bookmark", InputConstants.KEY_F8);
+		KeyMapping shadowClipKey = registerKey("key.moment.shadow_clip", InputConstants.KEY_F9);
+		KeyMapping libraryKey = registerKey("key.moment.replays", InputConstants.KEY_F10);
+		KeyMapping recordChordKey = registerKey("key.moment.toggle_shift", InputConstants.UNKNOWN.getValue());
+		KeyMapping editorKey = registerKey("key.moment.replay_editor", InputConstants.KEY_M);
+		KeyMapping freecamKey = registerKey("key.moment.camera_mode", InputConstants.KEY_V);
+		KeyMapping pauseKey = registerKey("key.moment.replay_pause", InputConstants.KEY_J);
+		KeyMapping speedKey = registerKey("key.moment.replay_speed", InputConstants.KEY_O);
+		KeyMapping rollLeftKey = registerKey("key.moment.roll_left", InputConstants.UNKNOWN.getValue());
+		KeyMapping rollRightKey = registerKey("key.moment.roll_right", InputConstants.UNKNOWN.getValue());
+		KeyMapping rollResetKey = registerKey("key.moment.roll_reset", InputConstants.UNKNOWN.getValue());
 		ReplayCameraController.registerRollKeys(rollLeftKey, rollRightKey, rollResetKey);
 
 		ClientboundCapture.addListener(new ClientboundCapture.Listener() {
@@ -250,40 +269,40 @@ public class MomentClient implements ClientModInitializer {
 
 		ClientTickEvents.START_CLIENT_TICK.register(client -> {
 			trackDimensionChange(client);
-			boolean shiftHeldNow = client.isShiftPressed();
+			boolean shiftHeldNow = client.hasShiftDown();
 			boolean shiftChordActive = shiftHeldNow || shiftHeldPrevTick;
 			shiftHeldPrevTick = shiftHeldNow;
 
-			while (libraryKey.wasPressed()) {
+			while (libraryKey.consumeClick()) {
 				openLibrary(client);
 			}
-			while (recordKey.wasPressed()) {
+			while (recordKey.consumeClick()) {
 				toggleRecording(client);
 			}
-			while (bookmarkKey.wasPressed()) {
+			while (bookmarkKey.consumeClick()) {
 				triggerBookmark(client);
 			}
-			while (shadowClipKey.wasPressed()) {
+			while (shadowClipKey.consumeClick()) {
 				triggerShadowClip(client);
 			}
-			while (recordChordKey.wasPressed()) {
+			while (recordChordKey.consumeClick()) {
 				if (shiftChordActive) {
 					toggleRecording(client);
 				}
 			}
-			while (editorKey.wasPressed()) {
+			while (editorKey.consumeClick()) {
 				if (ReplayManager.isActive() && !ReplayExporter.isExporting()) {
-					if (client.currentScreen instanceof ReplayEditorScreen) {
-						client.setScreen(null);
-					} else if (client.currentScreen == null) {
+					if (VersionCompat.screen(client) instanceof ReplayEditorScreen) {
+						VersionCompat.setScreen(client, null);
+					} else if (VersionCompat.screen(client) == null) {
 						openStudioEditor(client);
 					}
 				}
 			}
-			while (freecamKey.wasPressed()) {
+			while (freecamKey.consumeClick()) {
 				ReplayPlayback playback = ReplayManager.active();
 				if (playback != null && !ReplayExporter.isExporting()) {
-					if (client.isShiftPressed()) {
+					if (client.hasShiftDown()) {
 						ReplayCameraController.cycleMode(client);
 					} else {
 						ReplayCameraController.toggleSpectatePov(client);
@@ -291,13 +310,13 @@ public class MomentClient implements ClientModInitializer {
 					MomentHud.pushToast("Camera Mode", ReplayCameraController.mode().fallback(), 0xFF3B82F6);
 				}
 			}
-			while (pauseKey.wasPressed()) {
+			while (pauseKey.consumeClick()) {
 				ReplayPlayback playback = ReplayManager.active();
 				if (playback != null && !ReplayExporter.isExporting()) {
 					playback.togglePaused();
 				}
 			}
-			while (speedKey.wasPressed()) {
+			while (speedKey.consumeClick()) {
 				ReplayPlayback playback = ReplayManager.active();
 				if (playback != null && !ReplayExporter.isExporting()) {
 					cycleReplaySpeed(playback);
@@ -313,71 +332,127 @@ public class MomentClient implements ClientModInitializer {
 		});
 
 		ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
-			if (screen instanceof TitleScreen || screen instanceof GameMenuScreen) {
-				Screens.getButtons(screen).add(ButtonWidget.builder(
-						Text.translatable("moment.replays"),
-						b -> client.setScreen(new ReplayListScreen(screen)))
-						.dimensions(scaledWidth - 114, 8, 106, 20).build());
+			if (screen instanceof TitleScreen || screen instanceof PauseScreen) {
+				screenWidgets(screen).add(Button.builder(
+						Component.translatable("moment.replays"),
+						b -> VersionCompat.setScreen(client, new ReplayListScreen(screen)))
+						.bounds(scaledWidth - 114, 8, 106, 20).build());
 			}
-			if (screen instanceof GameMenuScreen) {
+			if (screen instanceof PauseScreen) {
 				addGameMenuControls(client, screen, scaledWidth);
 			}
 		});
 
-		ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
-				dispatcher.register(ClientCommandManager.literal("moment")
-						.then(ClientCommandManager.literal("play")
+		ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
+				//? if >=26.1 {
+				/*var root = ClientCommands.literal("moment")
+						.then(ClientCommands.literal("play")
 								.executes(ctx -> {
-									ReplayManager.playLatest(MinecraftClient.getInstance());
+									ReplayManager.playLatest(Minecraft.getInstance());
 									return 1;
 								}))
-						.then(ClientCommandManager.literal("stop")
+						.then(ClientCommands.literal("stop")
 								.executes(ctx -> {
-									ReplayManager.stop(MinecraftClient.getInstance(), true);
+									ReplayManager.stop(Minecraft.getInstance(), true);
 									return 1;
 								}))
-						.then(ClientCommandManager.literal("verify")
+						.then(ClientCommands.literal("verify")
 								.executes(ctx -> {
-									verifyLatestRecording(MinecraftClient.getInstance());
+									verifyLatestRecording(Minecraft.getInstance());
 									return 1;
 								}))
-						.then(ClientCommandManager.literal("shadow")
+						.then(ClientCommands.literal("shadow")
 								.executes(ctx -> {
-									triggerShadowClip(MinecraftClient.getInstance());
+									triggerShadowClip(Minecraft.getInstance());
 									return 1;
 								}))
-						.then(ClientCommandManager.literal("bookmark")
+						.then(ClientCommands.literal("bookmark")
 								.executes(ctx -> {
-									triggerBookmark(MinecraftClient.getInstance());
+									triggerBookmark(Minecraft.getInstance());
 									return 1;
 								}))
-						.then(ClientCommandManager.literal("record")
+						.then(ClientCommands.literal("record")
 								.executes(ctx -> {
-									toggleRecording(MinecraftClient.getInstance());
+									toggleRecording(Minecraft.getInstance());
 									return 1;
 								}))
-						.then(ClientCommandManager.literal("export")
+						.then(ClientCommands.literal("export")
 								.executes(ctx -> {
-									MinecraftClient client = MinecraftClient.getInstance();
+									Minecraft client = Minecraft.getInstance();
 									Path file = ReplayManager.activeFile() != null
 											? ReplayManager.activeFile() : ReplayManager.latestPlayableFile();
 									if (file == null) {
-										client.inGameHud.getChatHud().addMessage(Text.translatable("moment.export.nothing"));
+										VersionCompat.addChatMessage(client, Component.translatable("moment.export.nothing"));
 									} else {
 										ReplayExporter.start(client, file);
 									}
 									return 1;
-								}))));
+								}));*/
+				//? } else {
+				var root = ClientCommandManager.literal("moment")
+						.then(ClientCommandManager.literal("play")
+								.executes(ctx -> {
+									ReplayManager.playLatest(Minecraft.getInstance());
+									return 1;
+								}))
+						.then(ClientCommandManager.literal("stop")
+								.executes(ctx -> {
+									ReplayManager.stop(Minecraft.getInstance(), true);
+									return 1;
+								}))
+						.then(ClientCommandManager.literal("verify")
+								.executes(ctx -> {
+									verifyLatestRecording(Minecraft.getInstance());
+									return 1;
+								}))
+						.then(ClientCommandManager.literal("shadow")
+								.executes(ctx -> {
+									triggerShadowClip(Minecraft.getInstance());
+									return 1;
+								}))
+						.then(ClientCommandManager.literal("bookmark")
+								.executes(ctx -> {
+									triggerBookmark(Minecraft.getInstance());
+									return 1;
+								}))
+						.then(ClientCommandManager.literal("record")
+								.executes(ctx -> {
+									toggleRecording(Minecraft.getInstance());
+									return 1;
+								}))
+						.then(ClientCommandManager.literal("export")
+								.executes(ctx -> {
+									Minecraft client = Minecraft.getInstance();
+									Path file = ReplayManager.activeFile() != null
+											? ReplayManager.activeFile() : ReplayManager.latestPlayableFile();
+									if (file == null) {
+										VersionCompat.addChatMessage(client, Component.translatable("moment.export.nothing"));
+									} else {
+										ReplayExporter.start(client, file);
+									}
+									return 1;
+								}));
+				//? }
+				dispatcher.register(root);
+		});
 
+		//? if >=26.1 {
+		/*HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("moment", "hud"), MomentHud::render);*/
+		//? } else {
 		HudRenderCallback.EVENT.register(MomentHud::render);
+		//? }
 	}
 
-	private static void trackDimensionChange(MinecraftClient client) {
-		if (client.world == null) {
+	private static void trackDimensionChange(Minecraft client) {
+		if (client.level == null) {
 			lastDimension = "";
 			return;
 		}
-		String dim = client.world.getRegistryKey().getValue().toString();
+		//? if >=1.21.11 {
+		String dim = client.level.dimension().identifier().toString();
+		//? } else {
+		/*String dim = client.level.dimension().location().toString();*/
+		//? }
 		if (!dim.equals(lastDimension)) {
 			if (!lastDimension.isEmpty() && !ReplayManager.isActive()) {
 				ClientboundCapture.onDimensionChanged(dim);
@@ -386,27 +461,29 @@ public class MomentClient implements ClientModInitializer {
 		}
 	}
 
-	private static CaptureContextProvider.Context currentContext(MinecraftClient client) {
+	private static CaptureContextProvider.Context currentContext(Minecraft client) {
 		if (client == null) {
 			return new CaptureContextProvider.Context("session", "unknown", "unknown", "");
 		}
 		String serverName = "Singleplayer";
 		String worldName = "unknown";
-		IntegratedServer integrated = client.getServer();
+		IntegratedServer integrated = client.getSingleplayerServer();
 		if (integrated != null) {
-			worldName = integrated.getSaveProperties().getLevelName();
+			worldName = integrated.getWorldData().getLevelName();
 			serverName = worldName;
 		} else {
-			ServerInfo entry = client.getCurrentServerEntry();
+			ServerData entry = client.getCurrentServer();
 			if (entry != null) {
-				serverName = entry.name != null && !entry.name.isBlank() ? entry.name : entry.address;
+				serverName = entry.name != null && !entry.name.isBlank() ? entry.name : entry.ip;
 				worldName = serverName;
 			}
 		}
-		String dimension = client.world != null
-				? client.world.getRegistryKey().getValue().toString()
-				: "unknown";
-		String playerName = client.getSession() != null ? client.getSession().getUsername() : "";
+		//? if >=1.21.11 {
+		String dimension = client.level != null ? client.level.dimension().identifier().toString() : "unknown";
+		//? } else {
+		/*String dimension = client.level != null ? client.level.dimension().location().toString() : "unknown";*/
+		//? }
+		String playerName = client.getUser() != null ? client.getUser().getName() : "";
 		return new CaptureContextProvider.Context(serverName, worldName, dimension, playerName);
 	}
 
@@ -448,73 +525,81 @@ public class MomentClient implements ClientModInitializer {
 		}
 	}
 
-	private static void addGameMenuControls(MinecraftClient client, Screen screen, int width) {
+	private static List<AbstractWidget> screenWidgets(Screen screen) {
+		//? if >=26.1 {
+		/*return Screens.getWidgets(screen);*/
+		//? } else {
+		return Screens.getButtons(screen);
+		//? }
+	}
+
+	private static void addGameMenuControls(Minecraft client, Screen screen, int width) {
 		int x = width - 114;
 		int y = 32;
 		int w = 106;
 
 		if (ReplayExporter.isRunning()) {
-			Screens.getButtons(screen).add(ButtonWidget.builder(
-					Text.translatable("moment.menu.cancel_export"), b -> {
+			screenWidgets(screen).add(Button.builder(
+					Component.translatable("moment.menu.cancel_export"), b -> {
 						ReplayExporter.cancel(client);
-						client.setScreen(null);
-					}).dimensions(x, y, w, 20).build());
+						VersionCompat.setScreen(client, null);
+					}).bounds(x, y, w, 20).build());
 			y += 24;
 		}
 		ReplayPlayback playback = ReplayManager.active();
 		if (playback != null) {
-			Screens.getButtons(screen).add(ButtonWidget.builder(
-					Text.translatableWithFallback("moment.menu.open_editor", "Open Studio Editor"),
-					b -> client.setScreen(new ReplayEditorScreen())).dimensions(x, y, w, 20).build());
+			screenWidgets(screen).add(Button.builder(
+					Component.translatableWithFallback("moment.menu.open_editor", "Open Studio Editor"),
+					b -> VersionCompat.setScreen(client, new ReplayEditorScreen())).bounds(x, y, w, 20).build());
 			y += 24;
-			ButtonWidget[] camBtn = new ButtonWidget[1];
-			camBtn[0] = ButtonWidget.builder(
-					Text.literal("Camera: " + ReplayCameraController.mode().fallback()), b -> {
+			Button[] camBtn = new Button[1];
+			camBtn[0] = Button.builder(
+					Component.literal("Camera: " + ReplayCameraController.mode().fallback()), b -> {
 						ReplayCameraController.cycleMode(client);
-						camBtn[0].setMessage(Text.literal("Camera: " + ReplayCameraController.mode().fallback()));
-					}).dimensions(x, y, w, 20).build();
-			Screens.getButtons(screen).add(camBtn[0]);
+						camBtn[0].setMessage(Component.literal("Camera: " + ReplayCameraController.mode().fallback()));
+					}).bounds(x, y, w, 20).build();
+			screenWidgets(screen).add(camBtn[0]);
 			y += 24;
-			Screens.getButtons(screen).add(ButtonWidget.builder(
-					Text.translatable(playback.isPaused() ? "moment.menu.resume_replay" : "moment.menu.pause_replay"),
+			screenWidgets(screen).add(Button.builder(
+					Component.translatable(playback.isPaused() ? "moment.menu.resume_replay" : "moment.menu.pause_replay"),
 					b -> {
 						playback.togglePaused();
-						client.setScreen(null);
-					}).dimensions(x, y, w, 20).build());
+						VersionCompat.setScreen(client, null);
+					}).bounds(x, y, w, 20).build());
 			y += 24;
-			ButtonWidget[] speedBtn = new ButtonWidget[1];
-			speedBtn[0] = ButtonWidget.builder(speedLabel(playback.speed()), b -> {
+			Button[] speedBtn = new Button[1];
+			speedBtn[0] = Button.builder(speedLabel(playback.speed()), b -> {
 				playback.setSpeed(nextSpeed(playback.speed()));
 				speedBtn[0].setMessage(speedLabel(playback.speed()));
-			}).dimensions(x, y, w, 20).build();
-			Screens.getButtons(screen).add(speedBtn[0]);
+			}).bounds(x, y, w, 20).build();
+			screenWidgets(screen).add(speedBtn[0]);
 			y += 24;
-			Screens.getButtons(screen).add(ButtonWidget.builder(
-					Text.translatable("moment.replays.render"),
-					b -> client.setScreen(new RenderSettingsScreen(screen,
+			screenWidgets(screen).add(Button.builder(
+					Component.translatable("moment.replays.render"),
+					b -> VersionCompat.setScreen(client, new RenderSettingsScreen(screen,
 							ReplayManager.activeFile(), ReplayManager.activeReplayId(), playback.clockMs())))
-					.dimensions(x, y, w, 20).build());
+					.bounds(x, y, w, 20).build());
 			y += 24;
-			Screens.getButtons(screen).add(ButtonWidget.builder(
-					Text.translatable("moment.replays.export"), b -> {
+			screenWidgets(screen).add(Button.builder(
+					Component.translatable("moment.replays.export"), b -> {
 						ReplayProject project = ReplayManager.activeProject();
 						long dur = playback.durationMs();
-						client.setScreen(new ExportSettingsScreen(screen, ReplayManager.activeFile(), dur, project));
-					}).dimensions(x, y, w, 20).build());
+						VersionCompat.setScreen(client, new ExportSettingsScreen(screen, ReplayManager.activeFile(), dur, project));
+					}).bounds(x, y, w, 20).build());
 			y += 24;
-			Screens.getButtons(screen).add(ButtonWidget.builder(
-					Text.translatable("moment.menu.restart_replay"), b -> {
+			screenWidgets(screen).add(Button.builder(
+					Component.translatable("moment.menu.restart_replay"), b -> {
 						ReplayManager.restart(client);
-						client.setScreen(null);
-					}).dimensions(x, y, w, 20).build());
+						VersionCompat.setScreen(client, null);
+					}).bounds(x, y, w, 20).build());
 			y += 24;
-			Screens.getButtons(screen).add(ButtonWidget.builder(
-					Text.translatable("moment.menu.exit_replay"), b -> {
+			screenWidgets(screen).add(Button.builder(
+					Component.translatable("moment.menu.exit_replay"), b -> {
 						ReplayManager.stop(client, true);
-						client.setScreen(new TitleScreen());
-					}).dimensions(x, y, w, 20).build());
+						VersionCompat.setScreen(client, new TitleScreen());
+					}).bounds(x, y, w, 20).build());
 			y += 24;
-			Screens.getButtons(screen).add(new TimelineSlider(x, y, w, 20, playback));
+			screenWidgets(screen).add(new TimelineSlider(x, y, w, 20, playback));
 			return;
 		}
 
@@ -522,34 +607,34 @@ public class MomentClient implements ClientModInitializer {
 		boolean sessionAlive = session != null && !session.isClosed();
 		boolean recording = sessionAlive && session.isRecordingActive();
 		if (!recording) {
-			Screens.getButtons(screen).add(ButtonWidget.builder(
-					Text.translatable("moment.menu.start_recording"), b -> {
+			screenWidgets(screen).add(Button.builder(
+					Component.translatable("moment.menu.start_recording"), b -> {
 						toggleRecording(client);
-						client.setScreen(null);
-					}).dimensions(x, y, w, 20).build());
+						VersionCompat.setScreen(client, null);
+					}).bounds(x, y, w, 20).build());
 			y += 24;
 			if (sessionAlive && settings.shadowMode()) {
-				Screens.getButtons(screen).add(ButtonWidget.builder(
-						Text.literal("Save Clip (" + settings.shadowDurationSec() + "s)"), b -> {
+				screenWidgets(screen).add(Button.builder(
+						Component.literal("Save Clip (" + settings.shadowDurationSec() + "s)"), b -> {
 							triggerShadowClip(client);
-							client.setScreen(null);
-						}).dimensions(x, y, w, 20).build());
+							VersionCompat.setScreen(client, null);
+						}).bounds(x, y, w, 20).build());
 				y += 24;
 			}
-			Screens.getButtons(screen).add(ButtonWidget.builder(
-					Text.literal("Settings"),
-					b -> client.setScreen(new MomentSettingsScreen(screen))).dimensions(x, y, w, 20).build());
+			screenWidgets(screen).add(Button.builder(
+					Component.literal("Settings"),
+					b -> VersionCompat.setScreen(client, new MomentSettingsScreen(screen))).bounds(x, y, w, 20).build());
 			return;
 		}
 
-		Screens.getButtons(screen).add(ButtonWidget.builder(
-				Text.translatable("moment.menu.finish_recording"), b -> {
+		screenWidgets(screen).add(Button.builder(
+				Component.translatable("moment.menu.finish_recording"), b -> {
 					toggleRecording(client);
-					client.setScreen(null);
-				}).dimensions(x, y, w, 20).build());
+					VersionCompat.setScreen(client, null);
+				}).bounds(x, y, w, 20).build());
 		y += 24;
-		Screens.getButtons(screen).add(ButtonWidget.builder(
-				Text.translatable(session.isPaused() ? "moment.menu.resume_recording" : "moment.menu.pause_recording"),
+		screenWidgets(screen).add(Button.builder(
+				Component.translatable(session.isPaused() ? "moment.menu.resume_recording" : "moment.menu.pause_recording"),
 				b -> {
 					boolean nextPaused = !session.isPaused();
 					session.setPaused(nextPaused);
@@ -557,30 +642,30 @@ public class MomentClient implements ClientModInitializer {
 							nextPaused ? "Recording Paused" : "Recording Resumed",
 							nextPaused ? "Open Pause menu to resume" : "Capturing gameplay",
 							nextPaused ? 0xFFFFB454 : 0xFFFF5555);
-					client.setScreen(null);
-				}).dimensions(x, y, w, 20).build());
+					VersionCompat.setScreen(client, null);
+				}).bounds(x, y, w, 20).build());
 		y += 24;
-		Screens.getButtons(screen).add(ButtonWidget.builder(
-				Text.translatableWithFallback("moment.menu.bookmark", "Drop Bookmark"), b -> {
+		screenWidgets(screen).add(Button.builder(
+				Component.translatableWithFallback("moment.menu.bookmark", "Drop Bookmark"), b -> {
 					triggerBookmark(client);
-					client.setScreen(null);
-				}).dimensions(x, y, w, 20).build());
+					VersionCompat.setScreen(client, null);
+				}).bounds(x, y, w, 20).build());
 		y += 24;
 		if (settings.shadowMode()) {
-			Screens.getButtons(screen).add(ButtonWidget.builder(
-					Text.literal("Save Clip (" + settings.shadowDurationSec() + "s)"), b -> {
+			screenWidgets(screen).add(Button.builder(
+					Component.literal("Save Clip (" + settings.shadowDurationSec() + "s)"), b -> {
 						triggerShadowClip(client);
-						client.setScreen(null);
-					}).dimensions(x, y, w, 20).build());
+						VersionCompat.setScreen(client, null);
+					}).bounds(x, y, w, 20).build());
 			y += 24;
 		}
-		Screens.getButtons(screen).add(ButtonWidget.builder(
-				Text.literal("Settings"),
-				b -> client.setScreen(new MomentSettingsScreen(screen))).dimensions(x, y, w, 20).build());
+		screenWidgets(screen).add(Button.builder(
+				Component.literal("Settings"),
+				b -> VersionCompat.setScreen(client, new MomentSettingsScreen(screen))).bounds(x, y, w, 20).build());
 		y += 24;
-		Screens.getButtons(screen).add(ButtonWidget.builder(
-				Text.translatable("moment.menu.cancel_recording"), b ->
-						client.setScreen(new ConfirmScreen(confirmed -> {
+		screenWidgets(screen).add(Button.builder(
+				Component.translatable("moment.menu.cancel_recording"), b ->
+						VersionCompat.setScreen(client, new ConfirmScreen(confirmed -> {
 							if (confirmed) {
 								if (ClientboundCapture.cancelActiveClip()) {
 									MomentHud.pushToast("Recording Cancelled",
@@ -588,29 +673,31 @@ public class MomentClient implements ClientModInitializer {
 								} else {
 									MomentHud.pushToast("No Active Recording", "", 0xFFFFB454);
 								}
-								client.setScreen(null);
+								VersionCompat.setScreen(client, null);
 							} else {
-								client.setScreen(screen);
+								VersionCompat.setScreen(client, screen);
 							}
-						}, Text.translatable("moment.confirm_cancel.title"),
-								Text.translatable("moment.confirm_cancel.message")))).dimensions(x, y, w, 20).build());
+						}, Component.translatable("moment.confirm_cancel.title"),
+								Component.translatable("moment.confirm_cancel.message")))).bounds(x, y, w, 20).build());
 	}
 
-	private static final class TimelineSlider extends SliderWidget {
+	private static final class TimelineSlider extends AbstractSliderButton {
 		private final ReplayPlayback playback;
 		private long targetMs;
+		private boolean scrubbing;
 
 		TimelineSlider(int x, int y, int width, int height, ReplayPlayback playback) {
-			super(x, y, width, height, Text.empty(), playback.durationMs() <= 0 ? 0
+			super(x, y, width, height, Component.empty(), playback.durationMs() <= 0 ? 0
 					: Math.min(1.0, playback.clockMs() / (double) playback.durationMs()));
 			this.playback = playback;
 			this.targetMs = playback.clockMs();
 			updateMessage();
 		}
 
-		@Override
-		public void renderWidget(DrawContext context, int mouseX, int mouseY, float deltaTicks) {
-			if (playback.durationMs() > 0 && !sliderFocused) {
+		//? if >=26.4 {
+		/*@Override
+		public void extractWidgetRenderState(GuiGraphicsExtractor context) {
+			if (playback.durationMs() > 0 && !scrubbing) {
 				value = Math.min(1.0, playback.clockMs() / (double) playback.durationMs());
 			}
 			updateMessage();
@@ -630,18 +717,77 @@ public class MomentClient implements ClientModInitializer {
 			}
 			int kx = sx + 2 + Math.max(0, Math.min(sw - 6, fillW - 1));
 			context.fill(kx, sy + 3, kx + 2, sy + sh - 3, 0xFF38BDF8);
-			net.minecraft.client.font.TextRenderer font = MinecraftClient.getInstance().textRenderer;
+			net.minecraft.client.gui.Font font = Minecraft.getInstance().font;
 			String txt = getMessage().getString();
-			int tx = sx + Math.max(2, (sw - font.getWidth(txt)) / 2);
-			int ty = sy + (sh - font.fontHeight) / 2 + 1;
-			context.drawTextWithShadow(font, txt, tx, ty, 0xFFEEF2FF);
+			int tx = sx + Math.max(2, (sw - font.width(txt)) / 2);
+			int ty = sy + (sh - font.lineHeight) / 2 + 1;
+			context.text(font, txt, tx, ty, 0xFFEEF2FF);
+		}*/
+		//? } else if >=26.1 {
+		/*@Override
+		public void extractWidgetRenderState(GuiGraphicsExtractor context, int mouseX, int mouseY, float deltaTicks) {
+			if (playback.durationMs() > 0 && !scrubbing) {
+				value = Math.min(1.0, playback.clockMs() / (double) playback.durationMs());
+			}
+			updateMessage();
+			int sx = getX();
+			int sy = getY();
+			int sw = getWidth();
+			int sh = getHeight();
+			int border = this.isHovered() ? 0xFF2D4068 : 0xFF1F2D4A;
+			context.fill(sx, sy, sx + sw, sy + sh, 0xF012192A);
+			context.fill(sx, sy, sx + sw, sy + 1, border);
+			context.fill(sx, sy + sh - 1, sx + sw, sy + sh, border);
+			context.fill(sx, sy, sx + 1, sy + sh, border);
+			context.fill(sx + sw - 1, sy, sx + sw, sy + sh, border);
+			int fillW = Math.max(0, Math.round((sw - 4) * (float) this.value));
+			if (fillW > 0) {
+				context.fill(sx + 2, sy + 2, sx + 2 + fillW, sy + sh - 2, 0x442563EB);
+			}
+			int kx = sx + 2 + Math.max(0, Math.min(sw - 6, fillW - 1));
+			context.fill(kx, sy + 3, kx + 2, sy + sh - 3, 0xFF38BDF8);
+			net.minecraft.client.gui.Font font = Minecraft.getInstance().font;
+			String txt = getMessage().getString();
+			int tx = sx + Math.max(2, (sw - font.width(txt)) / 2);
+			int ty = sy + (sh - font.lineHeight) / 2 + 1;
+			context.text(font, txt, tx, ty, 0xFFEEF2FF);
+		}*/
+		//? } else {
+		@Override
+		public void renderWidget(GuiGraphics context, int mouseX, int mouseY, float deltaTicks) {
+			if (playback.durationMs() > 0 && !scrubbing) {
+				value = Math.min(1.0, playback.clockMs() / (double) playback.durationMs());
+			}
+			updateMessage();
+			int sx = getX();
+			int sy = getY();
+			int sw = getWidth();
+			int sh = getHeight();
+			int border = this.isHovered() ? 0xFF2D4068 : 0xFF1F2D4A;
+			context.fill(sx, sy, sx + sw, sy + sh, 0xF012192A);
+			context.fill(sx, sy, sx + sw, sy + 1, border);
+			context.fill(sx, sy + sh - 1, sx + sw, sy + sh, border);
+			context.fill(sx, sy, sx + 1, sy + sh, border);
+			context.fill(sx + sw - 1, sy, sx + sw, sy + sh, border);
+			int fillW = Math.max(0, Math.round((sw - 4) * (float) this.value));
+			if (fillW > 0) {
+				context.fill(sx + 2, sy + 2, sx + 2 + fillW, sy + sh - 2, 0x442563EB);
+			}
+			int kx = sx + 2 + Math.max(0, Math.min(sw - 6, fillW - 1));
+			context.fill(kx, sy + 3, kx + 2, sy + sh - 3, 0xFF38BDF8);
+			net.minecraft.client.gui.Font font = Minecraft.getInstance().font;
+			String txt = getMessage().getString();
+			int tx = sx + Math.max(2, (sw - font.width(txt)) / 2);
+			int ty = sy + (sh - font.lineHeight) / 2 + 1;
+			context.drawString(font, txt, tx, ty, 0xFFEEF2FF);
 		}
+		//? }
 
 		@Override
 		protected void updateMessage() {
 			long duration = playback.durationMs();
 			long at = Math.round(value * duration);
-			setMessage(Text.translatable("moment.menu.timeline", clock(at), clock(duration)));
+			setMessage(Component.translatable("moment.menu.timeline", clock(at), clock(duration)));
 		}
 
 		@Override
@@ -650,10 +796,17 @@ public class MomentClient implements ClientModInitializer {
 		}
 
 		@Override
-		public void onRelease(Click click) {
+		public void onClick(MouseButtonEvent click, boolean doubled) {
+			scrubbing = true;
+			super.onClick(click, doubled);
+		}
+
+		@Override
+		public void onRelease(MouseButtonEvent click) {
+			scrubbing = false;
 			super.onRelease(click);
 			if (Math.abs(targetMs - playback.clockMs()) > 400) {
-				ReplayManager.seek(MinecraftClient.getInstance(), targetMs);
+				ReplayManager.seek(Minecraft.getInstance(), targetMs);
 			}
 		}
 	}
@@ -669,9 +822,9 @@ public class MomentClient implements ClientModInitializer {
 		return String.format("%02d:%02d", minutes, seconds);
 	}
 
-	private static Text speedLabel(float speed) {
+	private static Component speedLabel(float speed) {
 		String value = speed == Math.round(speed) ? String.valueOf((int) speed) : String.valueOf(speed);
-		return Text.translatable("moment.menu.speed", value);
+		return Component.translatable("moment.menu.speed", value);
 	}
 
 	private static float nextSpeed(float current) {
@@ -684,16 +837,16 @@ public class MomentClient implements ClientModInitializer {
 		return values[0];
 	}
 
-	private static void openLibrary(MinecraftClient client) {
-		if (!(client.currentScreen instanceof ReplayListScreen)) {
-			client.setScreen(new ReplayListScreen(client.currentScreen));
+	private static void openLibrary(Minecraft client) {
+		if (!(VersionCompat.screen(client) instanceof ReplayListScreen)) {
+			VersionCompat.setScreen(client, new ReplayListScreen(VersionCompat.screen(client)));
 		}
 	}
 
-	private static void toggleRecording(MinecraftClient client) {
+	private static void toggleRecording(Minecraft client) {
 		if (ReplayManager.isActive()) {
 			MomentHud.pushToast("Cannot Record in Replay", "Exit replay first to record", 0xFFFFB454);
-			announce(client, Text.translatable("moment.record.blocked"));
+			announce(client, Component.translatable("moment.record.blocked"));
 			return;
 		}
 		CaptureSession session = ClientboundCapture.active();
@@ -715,28 +868,28 @@ public class MomentClient implements ClientModInitializer {
 			});
 			return;
 		}
-		if (client.world != null) {
+		if (client.level != null) {
 			LOGGER.warn("Start/Stop recording triggered in-world with no active CaptureSession (networkHandler={})",
-					client.getNetworkHandler() != null);
+					client.getConnection() != null);
 			MomentHud.pushToast("Capture Not Ready", "Rejoin world to initialize recording", 0xFFFFB454);
 			return;
 		}
 		MomentHud.pushToast("No Active World", "Join a world to start recording", 0xFFFFB454);
 	}
 
-	public static void openStudioEditor(MinecraftClient client) {
+	public static void openStudioEditor(Minecraft client) {
 		if (client == null || !ReplayManager.isActive() || ReplayExporter.isExporting()) {
 			return;
 		}
 		ReplayProject activeProj = ReplayManager.activeProject();
 		ReplayPlayback pb = ReplayManager.active();
 		if (activeProj != null && activeProj.isNamedProject()) {
-			client.setScreen(new ReplayEditorScreen());
+			VersionCompat.setScreen(client, new ReplayEditorScreen());
 		} else if (pb != null) {
 			String base = pb.header() != null && pb.header().worldName() != null && !pb.header().worldName().isBlank()
 					? pb.header().worldName()
 					: pb.fileName().replaceFirst("\\.(moment|mrec)$", "");
-			client.setScreen(new ReplayListScreen.CreateProjectScreen(
+			VersionCompat.setScreen(client, new ReplayListScreen.CreateProjectScreen(
 					null, pb.file(), ReplayManager.activeReplayId(), base + " Edit",
 					pb.durationMs(), pb.clipOriginMs(), pb.clipEndMs(), base));
 		}
@@ -748,7 +901,7 @@ public class MomentClient implements ClientModInitializer {
 		}
 	}
 
-	private static void triggerShadowClip(MinecraftClient client) {
+	private static void triggerShadowClip(Minecraft client) {
 		if (ReplayManager.isActive()) {
 			MomentHud.pushToast("Cannot Clip in Replay", "Instant Clip works in live gameplay", 0xFFFFB454);
 			return;
@@ -768,7 +921,7 @@ public class MomentClient implements ClientModInitializer {
 		});
 	}
 
-	private static void triggerBookmark(MinecraftClient client) {
+	private static void triggerBookmark(Minecraft client) {
 		if (ReplayManager.isActive()) {
 			MomentHud.pushToast("Cannot Bookmark in Replay", "Bookmarks work in live gameplay", 0xFFFFB454);
 			return;
@@ -779,13 +932,13 @@ public class MomentClient implements ClientModInitializer {
 		}
 	}
 
-	private static void verifyLatestRecording(MinecraftClient client) {
-		DynamicRegistryManager registries = client.world == null ? null : client.world.getRegistryManager();
+	private static void verifyLatestRecording(Minecraft client) {
+		RegistryAccess registries = client.level == null ? null : client.level.registryAccess();
 		String result = ReplayProof.runLatest(registries);
-		announce(client, Text.literal(registries == null ? "configuration only: " + result : result));
+		announce(client, Component.literal(registries == null ? "configuration only: " + result : result));
 	}
 
-	private static void announce(MinecraftClient client, Text text) {
-		client.inGameHud.getChatHud().addMessage(Text.literal("[Moment] ").append(text));
+	private static void announce(Minecraft client, Component text) {
+		VersionCompat.addChatMessage(client, Component.literal("[Moment] ").append(text));
 	}
 }

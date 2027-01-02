@@ -1,10 +1,14 @@
 package net.minex.moment.client.mixin;
 
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.SplashOverlay;
-import net.minecraft.client.util.Window;
-import net.minecraft.resource.ResourceReload;
+import net.minecraft.client.Minecraft;
+//? if >=26.1 {
+/*import net.minecraft.client.gui.GuiGraphicsExtractor;*/
+//? } else {
+import net.minecraft.client.gui.GuiGraphics;
+//? }
+import net.minecraft.client.gui.screens.LoadingOverlay;
+import net.minecraft.server.packs.resources.ReloadInstance;
+import net.minex.moment.client.compat.VersionCompat;
 import net.minex.moment.client.export.ReplayExporter;
 import net.minex.moment.client.replay.RenderProfiles;
 import net.minex.moment.client.replay.RenderSettingsScreen;
@@ -17,58 +21,62 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-
+import com.mojang.blaze3d.platform.Window;
 import java.util.Optional;
 import java.util.function.Consumer;
 
-@Mixin(SplashOverlay.class)
+@Mixin(LoadingOverlay.class)
 public class SplashOverlayMixin {
 	@Shadow
 	@Final
-	private MinecraftClient client;
+	private Minecraft minecraft;
 	@Shadow
 	@Final
-	private ResourceReload reload;
+	private ReloadInstance reload;
 	@Shadow
 	@Final
-	private Consumer<Optional<Throwable>> exceptionHandler;
+	private Consumer<Optional<Throwable>> onFinish;
 	@Shadow
 	@Final
-	private boolean reloading;
+	private boolean fadeIn;
 	@Shadow
-	private long reloadCompleteTime;
+	private long fadeOutStart;
 
 	@Unique
 	private boolean moment$shouldSkipSplash() {
-		if (!this.reloading) {
+		if (!this.fadeIn) {
 			return false;
 		}
 		return RenderProfiles.isSilentPackReload()
 				|| ReplayManager.isActive()
 				|| ReplayExporter.isRunning()
-				|| this.client.currentScreen instanceof RenderSettingsScreen
-				|| this.client.currentScreen instanceof ReplayEditorScreen;
+				|| VersionCompat.screen(this.minecraft) instanceof RenderSettingsScreen
+				|| VersionCompat.screen(this.minecraft) instanceof ReplayEditorScreen;
 	}
 
 	@Unique
 	private boolean moment$completeIfReady() {
-		if (!this.reload.isComplete()) {
+		if (!this.reload.isDone()) {
 			return false;
 		}
-		if (this.reloadCompleteTime == -1L) {
+		if (this.fadeOutStart == -1L) {
 			try {
-				this.reload.throwException();
-				this.exceptionHandler.accept(Optional.empty());
+				this.reload.checkExceptions();
+				this.onFinish.accept(Optional.empty());
 			} catch (Throwable t) {
-				this.exceptionHandler.accept(Optional.of(t));
+				this.onFinish.accept(Optional.of(t));
 			}
-			this.reloadCompleteTime = 0L;
-			if (this.client.currentScreen != null) {
-				Window window = this.client.getWindow();
-				this.client.currentScreen.init(window.getScaledWidth(), window.getScaledHeight());
+			this.fadeOutStart = 0L;
+			if (VersionCompat.screen(this.minecraft) != null) {
+				Window window = this.minecraft.getWindow();
+				//? if >=1.21.11 {
+				VersionCompat.screen(this.minecraft).init(window.getGuiScaledWidth(), window.getGuiScaledHeight());
+				//? } else {
+				/*VersionCompat.screen(this.minecraft).init(this.minecraft, window.getGuiScaledWidth(), window.getGuiScaledHeight());*/
+				//? }
 			}
 		}
-		this.client.setOverlay(null);
+		VersionCompat.setOverlay(this.minecraft, null);
 		RenderProfiles.finishSilentPackReload();
 		return true;
 	}
@@ -83,16 +91,42 @@ public class SplashOverlayMixin {
 		ci.cancel();
 	}
 
-	@Inject(method = "render(Lnet/minecraft/client/gui/DrawContext;IIF)V", at = @At("HEAD"), cancellable = true)
-	private void moment$skipSplashRender(DrawContext context, int mouseX, int mouseY, float deltaTicks, CallbackInfo ci) {
+	//? if >=26.4 {
+	/*@Inject(method = "extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V", at = @At("HEAD"), cancellable = true)
+	private void moment$skipSplashRender(GuiGraphicsExtractor context, CallbackInfo ci) {
+		if (!moment$shouldSkipSplash()) {
+			return;
+		}
+		moment$completeIfReady();
+		if (VersionCompat.screen(this.minecraft) != null) {
+			VersionCompat.screen(this.minecraft).extractRenderStateWithTooltipAndSubtitles(context);
+		}
+		ci.cancel();
+	}*/
+	//? } else if >=26.1 {
+	/*@Inject(method = "extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V", at = @At("HEAD"), cancellable = true)
+	private void moment$skipSplashRender(GuiGraphicsExtractor context, int mouseX, int mouseY, float deltaTicks, CallbackInfo ci) {
+		if (!moment$shouldSkipSplash()) {
+			return;
+		}
+		moment$completeIfReady();
+		if (VersionCompat.screen(this.minecraft) != null) {
+			VersionCompat.screen(this.minecraft).extractRenderStateWithTooltipAndSubtitles(context, mouseX, mouseY, deltaTicks);
+		}
+		ci.cancel();
+	}*/
+	//? } else {
+	@Inject(method = "render(Lnet/minecraft/client/gui/GuiGraphics;IIF)V", at = @At("HEAD"), cancellable = true)
+	private void moment$skipSplashRender(GuiGraphics context, int mouseX, int mouseY, float deltaTicks, CallbackInfo ci) {
 		if (!moment$shouldSkipSplash()) {
 			return;
 		}
 		// also poll completion during render so offline export (where client tick is suppressed) never stalls
 		moment$completeIfReady();
-		if (this.client.currentScreen != null) {
-			this.client.currentScreen.renderWithTooltip(context, mouseX, mouseY, deltaTicks);
+		if (this.minecraft.screen != null) {
+			this.minecraft.screen.renderWithTooltipAndSubtitles(context, mouseX, mouseY, deltaTicks);
 		}
 		ci.cancel();
 	}
+	//? }
 }

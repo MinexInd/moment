@@ -1,11 +1,51 @@
 package net.minex.moment.client.mixin;
 
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.network.ClientPlayerEntity;
-import net.minecraft.client.render.command.OrderedRenderCommandQueue;
-import net.minecraft.client.render.item.HeldItemRenderer;
-import net.minecraft.client.util.math.MatrixStack;
-import net.minecraft.item.ItemStack;
+//? if >=26.3 {
+/*import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.FirstPersonHandsAndItems;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.item.ItemStack;
+import net.minex.moment.client.replay.ReplayManager;
+import net.minex.moment.client.replay.ReplayPlayerController;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+// Keeps 1st-person held items and hand raised and synced to the recorded hotbar slot during replay.
+@Mixin(FirstPersonHandsAndItems.class)
+public class HeldItemRendererMixin {
+	@Shadow private ItemStack mainHandItem;
+	@Shadow private ItemStack offHandItem;
+	@Shadow private float mainHandHeight;
+	@Shadow private float oMainHandHeight;
+	@Shadow private float offHandHeight;
+	@Shadow private float oOffHandHeight;
+
+	@Inject(method = "tick(Lnet/minecraft/client/player/LocalPlayer;)V", at = @At("TAIL"))
+	private void moment$syncHeldItemsInReplay(LocalPlayer player, CallbackInfo ci) {
+		Minecraft minecraft = Minecraft.getInstance();
+		if (!ReplayManager.isActive() || minecraft == null || minecraft.player == null || player != minecraft.player) {
+			return;
+		}
+		this.mainHandItem = minecraft.player.getMainHandItem();
+		this.offHandItem = minecraft.player.getOffhandItem();
+		float equipMain = ReplayPlayerController.currentEquipMain();
+		float equipOff = ReplayPlayerController.currentEquipOff();
+		this.mainHandHeight = equipMain;
+		this.oMainHandHeight = equipMain;
+		this.offHandHeight = equipOff;
+		this.oOffHandHeight = equipOff;
+	}
+}*/
+//? } else {
+import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.ItemInHandRenderer;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.world.item.ItemStack;
 import net.minex.moment.client.replay.ReplayManager;
 import net.minex.moment.client.replay.ReplayPlayerController;
 import org.spongepowered.asm.mixin.Final;
@@ -18,49 +58,68 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /** Keeps 1st-person held items and hand raised and synced to the recorded hotbar slot during replay. */
-@Mixin(HeldItemRenderer.class)
+@Mixin(ItemInHandRenderer.class)
 public class HeldItemRendererMixin {
-	@Shadow @Final private MinecraftClient client;
-	@Shadow private ItemStack mainHand;
-	@Shadow private ItemStack offHand;
-	@Shadow private float equipProgressMainHand;
-	@Shadow private float lastEquipProgressMainHand;
-	@Shadow private float equipProgressOffHand;
-	@Shadow private float lastEquipProgressOffHand;
+	@Shadow @Final private Minecraft minecraft;
+	@Shadow private ItemStack mainHandItem;
+	@Shadow private ItemStack offHandItem;
+	@Shadow private float mainHandHeight;
+	@Shadow private float oMainHandHeight;
+	@Shadow private float offHandHeight;
+	@Shadow private float oOffHandHeight;
 
 	@Unique
 	private void moment$forceHeldItems() {
-		if (!ReplayManager.isActive() || client.player == null) {
+		if (!ReplayManager.isActive() || minecraft.player == null) {
 			return;
 		}
-		this.mainHand = client.player.getMainHandStack();
-		this.offHand = client.player.getOffHandStack();
+		this.mainHandItem = minecraft.player.getMainHandItem();
+		this.offHandItem = minecraft.player.getOffhandItem();
 		float equipMain = ReplayPlayerController.currentEquipMain();
 		float equipOff = ReplayPlayerController.currentEquipOff();
-		this.equipProgressMainHand = equipMain;
-		this.lastEquipProgressMainHand = equipMain;
-		this.equipProgressOffHand = equipOff;
-		this.lastEquipProgressOffHand = equipOff;
+		this.mainHandHeight = equipMain;
+		this.oMainHandHeight = equipMain;
+		this.offHandHeight = equipOff;
+		this.oOffHandHeight = equipOff;
 	}
 
-	@Inject(method = "updateHeldItems()V", at = @At("TAIL"))
+	@Inject(method = "tick()V", at = @At("TAIL"))
 	private void moment$syncHeldItemsInReplay(CallbackInfo ci) {
 		moment$forceHeldItems();
 	}
 
-	@Inject(method = "renderItem(FLnet/minecraft/client/util/math/MatrixStack;Lnet/minecraft/client/render/command/OrderedRenderCommandQueue;Lnet/minecraft/client/network/ClientPlayerEntity;I)V",
+	//? if >=26.2 {
+	/*@Inject(method = "submitHandsWithItems(FLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/player/LocalPlayer;I)V",
 			at = @At("HEAD"))
-	private void moment$ensureHeldItemsOnRender(float tickProgress, MatrixStack matrices,
-			OrderedRenderCommandQueue orderedRenderCommandQueue, ClientPlayerEntity player, int light, CallbackInfo ci) {
+	private void moment$ensureHeldItemsOnRender(float tickProgress, PoseStack matrices,
+			SubmitNodeCollector orderedRenderCommandQueue, LocalPlayer player, int light, CallbackInfo ci) {
 		moment$forceHeldItems();
 	}
 
 	@ModifyVariable(
-			method = "renderFirstPersonItem(Lnet/minecraft/client/network/AbstractClientPlayerEntity;FFLnet/minecraft/util/Hand;FLnet/minecraft/item/ItemStack;FLnet/minecraft/client/util/math/MatrixStack;Lnet/minecraft/client/render/command/OrderedRenderCommandQueue;I)V",
+			method = "submitArmWithItem(Lnet/minecraft/client/player/AbstractClientPlayer;FFLnet/minecraft/world/InteractionHand;FLnet/minecraft/world/item/ItemStack;FLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;I)V",
+			at = @At("HEAD"),
+			argsOnly = true,
+			ordinal = 0)
+	private float moment$useReplayItemUseTickProgress(float tickProgress) {
+		return ReplayPlayerController.currentItemUseTickProgress(tickProgress);
+	}*/
+	//? } else {
+	@Inject(method = "renderHandsWithItems(FLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/player/LocalPlayer;I)V",
+			at = @At("HEAD"))
+	private void moment$ensureHeldItemsOnRender(float tickProgress, PoseStack matrices,
+			SubmitNodeCollector orderedRenderCommandQueue, LocalPlayer player, int light, CallbackInfo ci) {
+		moment$forceHeldItems();
+	}
+
+	@ModifyVariable(
+			method = "renderArmWithItem(Lnet/minecraft/client/player/AbstractClientPlayer;FFLnet/minecraft/world/InteractionHand;FLnet/minecraft/world/item/ItemStack;FLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;I)V",
 			at = @At("HEAD"),
 			argsOnly = true,
 			ordinal = 0)
 	private float moment$useReplayItemUseTickProgress(float tickProgress) {
 		return ReplayPlayerController.currentItemUseTickProgress(tickProgress);
 	}
+	//? }
 }
+//? }

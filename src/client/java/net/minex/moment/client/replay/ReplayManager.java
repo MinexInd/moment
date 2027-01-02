@@ -1,14 +1,15 @@
 package net.minex.moment.client.replay;
 
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.hud.InGameOverlayRenderer;
-import net.minecraft.client.gui.screen.ConfirmScreen;
-import net.minecraft.client.gui.screen.DisconnectedScreen;
-import net.minecraft.client.gui.screen.GameMenuScreen;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.screen.TitleScreen;
-import net.minecraft.client.gui.screen.world.LevelLoadingScreen;
-import net.minecraft.text.Text;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.screens.DisconnectedScreen;
+import net.minecraft.client.gui.screens.LevelLoadingScreen;
+import net.minecraft.client.gui.screens.PauseScreen;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.renderer.ScreenEffectRenderer;
+import net.minecraft.network.chat.Component;
+import net.minex.moment.client.compat.VersionCompat;
 import net.minex.moment.client.export.ReplayExporter;
 import net.minex.moment.client.mixin.GameRendererOverlayAccessor;
 import net.minex.moment.rec.MomentFormat;
@@ -32,6 +33,8 @@ public final class ReplayManager {
 	private static long pendingSeekMs = -1;
 	private static boolean pendingOpenEditor;
 	private static Boolean pendingPaused;
+	private static boolean pendingEditorReady;
+	private static Boolean pendingReadyPaused;
 	private static ReplayProject pendingProject;
 	private static RenderProfile replayProfile;
 	private static ReplayProject activeProject;
@@ -93,26 +96,27 @@ public final class ReplayManager {
 	 * finishing chunk meshing after an initial clip seek has already delivered the world state.
 	 */
 	public static boolean isMenuPaused() {
-		return isMenuPaused(MinecraftClient.getInstance());
+		return isMenuPaused(Minecraft.getInstance());
 	}
 
-	public static boolean isMenuPaused(MinecraftClient client) {
-		if (client == null || client.currentScreen == null || ReplayExporter.isExporting()) {
+	public static boolean isMenuPaused(Minecraft client) {
+		Screen screen = VersionCompat.screen(client);
+		if (client == null || screen == null || ReplayExporter.isExporting()) {
 			return false;
 		}
-		if (ReplayGuiController.isReplayedScreen(client.currentScreen)) {
+		if (ReplayGuiController.isReplayedScreen(screen)) {
 			return false;
 		}
-		if (client.currentScreen instanceof GameMenuScreen
-				|| client.currentScreen instanceof RenderSettingsScreen
-				|| client.currentScreen instanceof net.minex.moment.client.export.ExportSettingsScreen
-				|| client.currentScreen instanceof ReplayListScreen
-				|| client.currentScreen instanceof MomentSettingsScreen) {
+		if (screen instanceof PauseScreen
+				|| screen instanceof RenderSettingsScreen
+				|| screen instanceof net.minex.moment.client.export.ExportSettingsScreen
+				|| screen instanceof ReplayListScreen
+				|| screen instanceof MomentSettingsScreen) {
 			return true;
 		}
 		// Hold clip clock at 0 while LevelLoadingScreen finishes GPU chunk upload after initial seek.
-		return client.currentScreen instanceof LevelLoadingScreen
-				&& client.world != null
+		return screen instanceof LevelLoadingScreen
+				&& client.level != null
 				&& client.player != null
 				&& active != null
 				&& active.clipOriginMs() > 0L
@@ -147,7 +151,7 @@ public final class ReplayManager {
 	}
 
 	/** Command/shortcut entry: starts the newest recording, or stops a running one. */
-	public static void toggle(MinecraftClient client) {
+	public static void toggle(Minecraft client) {
 		if (active != null) {
 			stop(client, true);
 			return;
@@ -155,9 +159,9 @@ public final class ReplayManager {
 		playLatest(client);
 	}
 
-	public static void playLatest(MinecraftClient client) {
+	public static void playLatest(Minecraft client) {
 		if (active != null || pending != null) {
-			message(client, Text.translatable("moment.replay.already"));
+			message(client, Component.translatable("moment.replay.already"));
 			return;
 		}
 		Path file;
@@ -165,27 +169,27 @@ public final class ReplayManager {
 			file = ReplayFiles.latestPlayable();
 		} catch (IOException e) {
 			LOGGER.error("failed to list recordings in {}", ReplayFiles.recordingsDir(), e);
-			message(client, Text.translatable("moment.replay.list_failed"));
+			message(client, Component.translatable("moment.replay.list_failed"));
 			return;
 		}
 		if (file == null) {
-			message(client, Text.translatable("moment.replay.none"));
+			message(client, Component.translatable("moment.replay.none"));
 			return;
 		}
 		request(client, file, false);
 	}
 
-	public static void play(MinecraftClient client, Path file) {
+	public static void play(Minecraft client, Path file) {
 		pendingProject = null;
 		request(client, file, false);
 	}
 
-	public static void playInEditor(MinecraftClient client, Path file) {
+	public static void playInEditor(Minecraft client, Path file) {
 		pendingProject = null;
 		request(client, file, true);
 	}
 
-	public static void playProject(MinecraftClient client, ReplayProject project) {
+	public static void playProject(Minecraft client, ReplayProject project) {
 		if (client == null || project == null) {
 			return;
 		}
@@ -194,7 +198,7 @@ public final class ReplayManager {
 				: project.primaryRecording;
 		Path file = ReplayFiles.resolveRecording(recName);
 		if (file == null) {
-			message(client, Text.literal("Source recording not found: " + recName));
+			message(client, Component.literal("Source recording not found: " + recName));
 			return;
 		}
 		long startMs = !project.clipSegments.isEmpty() ? project.clipSegments.getFirst().startMs() : project.trimInMs();
@@ -203,12 +207,12 @@ public final class ReplayManager {
 		request(client, file, true);
 	}
 
-	public static void switchProjectRecording(MinecraftClient client, Path file, long seekMs, boolean keepEditor) {
+	public static void switchProjectRecording(Minecraft client, Path file, long seekMs, boolean keepEditor) {
 		switchProjectRecording(client, file, seekMs, keepEditor, -1);
 	}
 
 	public static void switchProjectRecording(
-			MinecraftClient client, Path file, long seekMs, boolean keepEditor, int targetSegmentIndex) {
+			Minecraft client, Path file, long seekMs, boolean keepEditor, int targetSegmentIndex) {
 		if (client == null || file == null) {
 			return;
 		}
@@ -221,10 +225,10 @@ public final class ReplayManager {
 		pendingOpenEditor = keepEditor;
 		pendingPaused = wasPaused;
 		pending = file;
-		if (client.world == null && client.player == null) {
+		if (client.level == null && client.player == null) {
 			pending = null;
 			start(client, file);
-			if (active != null) {
+			if (active != null && !pendingEditorReady) {
 				active.setPaused(wasPaused);
 				active.resetWallClock();
 			}
@@ -241,16 +245,16 @@ public final class ReplayManager {
 	}
 
 	/** Starts {@code file} from the beginning without asking, for renders that own the session. */
-	public static void forcePlay(MinecraftClient client, Path file) {
+	public static void forcePlay(Minecraft client, Path file) {
 		forcePlayProjectAt(client, file, null, 0L);
 	}
 
 	/** Starts {@code file} and seeks immediately to {@code startMs} without asking. */
-	public static void forcePlayAt(MinecraftClient client, Path file, long startMs) {
+	public static void forcePlayAt(Minecraft client, Path file, long startMs) {
 		forcePlayProjectAt(client, file, null, startMs);
 	}
 
-	public static void forcePlayProjectAt(MinecraftClient client, Path file, ReplayProject project, long startMs) {
+	public static void forcePlayProjectAt(Minecraft client, Path file, ReplayProject project, long startMs) {
 		if (active != null) {
 			stopKeepOverrides(client);
 		}
@@ -258,44 +262,44 @@ public final class ReplayManager {
 		pendingSeekMs = Math.max(0L, startMs);
 		pendingOpenEditor = false;
 		pending = file;
-		if (client.world != null || client.player != null) {
-			client.disconnect(Text.translatable("moment.replay.leaving"));
+		if (client.level != null || client.player != null) {
+			client.disconnectFromWorld(Component.translatable("moment.replay.leaving"));
 		}
 	}
 
-	private static void request(MinecraftClient client, Path file, boolean openEditor) {
+	private static void request(Minecraft client, Path file, boolean openEditor) {
 		if (active != null) {
 			stopKeepOverrides(client);
 		}
 		if (isWorldDisconnected(client)) {
 			pendingOpenEditor = openEditor;
 			pending = file;
-			client.setScreen(null);
+			VersionCompat.setScreen(client, null);
 			return;
 		}
-		Screen parent = client.currentScreen;
-		client.setScreen(new ConfirmScreen(confirmed -> {
+		Screen parent = VersionCompat.screen(client);
+		VersionCompat.setScreen(client, new ConfirmScreen(confirmed -> {
 			if (!confirmed) {
-				client.setScreen(parent);
+				VersionCompat.setScreen(client, parent);
 				return;
 			}
 			pendingOpenEditor = openEditor;
 			pending = file;
-			client.setScreen(null);
-			client.disconnect(Text.translatable("moment.replay.leaving"));
-		}, Text.translatable("moment.replay.confirm.title"),
-				Text.translatable("moment.replay.confirm.message", file.getFileName().toString())));
+			VersionCompat.setScreen(client, null);
+			client.disconnectFromWorld(Component.translatable("moment.replay.leaving"));
+		}, Component.translatable("moment.replay.confirm.title"),
+				Component.translatable("moment.replay.confirm.message", file.getFileName().toString())));
 	}
 
-	private static boolean isWorldDisconnected(MinecraftClient client) {
-		return client.world == null
+	private static boolean isWorldDisconnected(Minecraft client) {
+		return client.level == null
 				&& client.player == null
-				&& client.getServer() == null
-				&& client.getNetworkHandler() == null;
+				&& client.getSingleplayerServer() == null
+				&& client.getConnection() == null;
 	}
 
 	/** Drives the pending start and the active playback. Called from the client tick. */
-	public static void tick(MinecraftClient client) {
+	public static void tick(Minecraft client) {
 		if (pending != null) {
 			if (isWorldDisconnected(client)) {
 				Path file = pending;
@@ -328,6 +332,19 @@ public final class ReplayManager {
 				stop(client, false);
 				return;
 			}
+			if (pendingEditorReady
+					&& client.level != null
+					&& client.player != null
+					&& !(VersionCompat.screen(client) instanceof LevelLoadingScreen)) {
+				pendingEditorReady = false;
+				boolean pause = pendingReadyPaused != null ? pendingReadyPaused : true;
+				pendingReadyPaused = null;
+				active.setPaused(pause);
+				active.resetWallClock();
+				if (!(VersionCompat.screen(client) instanceof ReplayEditorScreen)) {
+					VersionCompat.setScreen(client, new ReplayEditorScreen());
+				}
+			}
 			boolean hasSegments = activeProject != null && activeProject.clipSegments != null
 					&& !activeProject.clipSegments.isEmpty();
 			if (!active.isPaused() && !ReplayExporter.isExporting() && !hasSegments
@@ -345,23 +362,23 @@ public final class ReplayManager {
 						&& activeSegmentIndex + 1 < activeProject.exportSegments(active.durationMs()).size();
 				if (!moreSegments) {
 					endAnnounced = true;
-					message(client, Text.translatable("moment.replay.ended"));
+					message(client, Component.translatable("moment.replay.ended"));
 				}
 			}
 		} catch (Throwable t) {
 			LOGGER.error("replay failed at {} ms", active.positionMs(), t);
 			String detail = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
 			stop(client, false);
-			if (client.world == null) {
-				client.setScreen(new DisconnectedScreen(new TitleScreen(),
-						Text.translatable("moment.replay.failed"), Text.literal(detail)));
+			if (client.level == null) {
+				VersionCompat.setScreen(client, new DisconnectedScreen(new TitleScreen(),
+						Component.translatable("moment.replay.failed"), Component.literal(detail)));
 			} else {
-				message(client, Text.translatable("moment.replay.failed_detail", detail));
+				message(client, Component.translatable("moment.replay.failed_detail", detail));
 			}
 		}
 	}
 
-	private static void skipCutGapIfPlaying(MinecraftClient client) throws IOException {
+	private static void skipCutGapIfPlaying(Minecraft client) throws IOException {
 		String currentName = activeFile != null ? activeFile.getFileName().toString() : "";
 		CutAction action = evaluateCutAction(
 				activeProject, currentName, active.durationMs(), active.clockMs(), activeSegmentIndex, active.ended());
@@ -382,7 +399,7 @@ public final class ReplayManager {
 				Path nextFile = ReplayFiles.resolveRecording(action.recordingFile());
 				if (nextFile != null) {
 					switchProjectRecording(client, nextFile, action.targetMs(),
-							client.currentScreen instanceof ReplayEditorScreen, action.targetSegmentIndex());
+							VersionCompat.screen(client) instanceof ReplayEditorScreen, action.targetSegmentIndex());
 				} else {
 					active.setPaused(true);
 				}
@@ -486,7 +503,7 @@ public final class ReplayManager {
 		return 0;
 	}
 
-	private static void start(MinecraftClient client, Path file) {
+	private static void start(Minecraft client, Path file) {
 		loading = true;
 		ReplayProject explicitProject = pendingProject;
 		pendingProject = null;
@@ -497,8 +514,12 @@ public final class ReplayManager {
 				previousRender = RenderProfiles.snapshot(client);
 			}
 			clearTransientVisualsAndAudio(client);
-			if (client.inGameHud != null) {
-				client.inGameHud.getChatHud().clear(false);
+			if (client.gui != null) {
+				//? if >=26.2 {
+				/*client.gui.hud.getChat().clearMessages(false);*/
+				//? } else {
+				client.gui.getChat().clearMessages(false);
+				//? }
 			}
 			String id = ReplayFiles.idOf(file);
 			activeReplayId = id;
@@ -552,8 +573,16 @@ public final class ReplayManager {
 			active.resetWallClock();
 			if (pendingOpenEditor) {
 				pendingOpenEditor = false;
-				active.setPaused(pendingPaused != null ? pendingPaused : true);
-				client.setScreen(new ReplayEditorScreen());
+				boolean pause = pendingPaused != null ? pendingPaused : true;
+				// Wait for the replay world to spawn before pausing so initial login packets and chunk loading complete.
+				if (client.level != null && client.player != null
+						&& !(VersionCompat.screen(client) instanceof LevelLoadingScreen)) {
+					active.setPaused(pause);
+					VersionCompat.setScreen(client, new ReplayEditorScreen());
+				} else {
+					pendingEditorReady = true;
+					pendingReadyPaused = pause;
+				}
 			} else if (pendingPaused != null) {
 				active.setPaused(pendingPaused);
 			}
@@ -565,8 +594,8 @@ public final class ReplayManager {
 			removeRenderOverrides(client);
 			LOGGER.error("failed to load replay {}", file, t);
 			String detail = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
-			client.setScreen(new DisconnectedScreen(new TitleScreen(),
-					Text.translatable("moment.replay.failed"), Text.literal(detail)));
+			VersionCompat.setScreen(client, new DisconnectedScreen(new TitleScreen(),
+					Component.translatable("moment.replay.failed"), Component.literal(detail)));
 		} finally {
 			loading = false;
 			if (active != null) {
@@ -576,11 +605,11 @@ public final class ReplayManager {
 	}
 
 	/** Forward seeks apply frames immediately; backward seeks reopen the replay at the new point. */
-	public static void seek(MinecraftClient client, long targetMs) {
+	public static void seek(Minecraft client, long targetMs) {
 		seekToSegment(client, targetMs, -1);
 	}
 
-	public static void seekToSegment(MinecraftClient client, long targetMs, int targetSegmentIndex) {
+	public static void seekToSegment(Minecraft client, long targetMs, int targetSegmentIndex) {
 		ReplayPlayback playback = active;
 		if (playback == null) {
 			return;
@@ -604,7 +633,7 @@ public final class ReplayManager {
 			return;
 		}
 		boolean wasPaused = playback.isPaused();
-		boolean wasEditor = client.currentScreen instanceof ReplayEditorScreen;
+		boolean wasEditor = VersionCompat.screen(client) instanceof ReplayEditorScreen;
 		CameraMode prevMode = ReplayCameraController.mode();
 		boolean prevPoseInitialized = ReplayCameraController.isPoseInitialized();
 		double prevX = ReplayCameraController.x();
@@ -625,7 +654,7 @@ public final class ReplayManager {
 			pendingOpenEditor = wasEditor;
 			pendingPaused = wasPaused;
 			pending = file;
-			if (client.world == null && client.player == null) {
+			if (client.level == null && client.player == null) {
 				pending = null;
 				start(client, file);
 				if (active != null) {
@@ -641,36 +670,55 @@ public final class ReplayManager {
 	}
 
 	/** Clears all in-flight sounds, particles, floating totem overlay, titles, toasts, and sound dedup state. */
-	public static void clearTransientVisualsAndAudio(MinecraftClient client) {
+	public static void clearTransientVisualsAndAudio(Minecraft client) {
 		ReplayPlayerController.resetSoundGuard();
 		ReplayPlayerController.onSeek();
 		if (client == null) {
 			return;
 		}
 		if (client.getSoundManager() != null) {
-			client.getSoundManager().stopAll();
+			client.getSoundManager().stop();
 		}
-		if (client.particleManager != null) {
-			client.particleManager.clearParticles();
+		if (client.particleEngine != null) {
+			client.particleEngine.clearParticles();
 		}
+		//? if >=26.3 {
+		/*if (client.player != null) {
+			client.player.resetItemActivation();
+		}*/
+		//? } else {
 		if (client.gameRenderer != null) {
-			InGameOverlayRenderer overlay = ((GameRendererOverlayAccessor) client.gameRenderer).moment$getOverlayRenderer();
+			ScreenEffectRenderer overlay = ((GameRendererOverlayAccessor) client.gameRenderer).moment$getOverlayRenderer();
 			if (overlay != null) {
-				overlay.clearFloatingItem();
+				overlay.resetItemActivation();
 			}
 		}
-		if (client.inGameHud != null) {
-			client.inGameHud.clearTitle();
-			if (client.inGameHud instanceof InGameHudReplayState hudState) {
+		//? }
+		if (client.gui != null) {
+			//? if >=26.2 {
+			/*client.gui.hud.clearTitles();
+			if (client.gui.hud instanceof InGameHudReplayState hudState) {
+				hudState.moment$resetReplayHudState();
+			}*/
+			//? } else {
+			client.gui.clearTitles();
+			if (client.gui instanceof InGameHudReplayState hudState) {
 				hudState.moment$resetReplayHudState();
 			}
+			//? }
 		}
+		//? if >=26.2 {
+		/*if (client.gui != null && client.gui.toastManager() != null) {
+			client.gui.toastManager().clear();
+		}*/
+		//? } else {
 		if (client.getToastManager() != null) {
 			client.getToastManager().clear();
 		}
+		//? }
 	}
 
-	public static void refreshKeyframes(MinecraftClient client) {
+	public static void refreshKeyframes(Minecraft client) {
 		String key = activeProfileKey();
 		if (active == null || key == null || key.isBlank()) {
 			return;
@@ -681,7 +729,7 @@ public final class ReplayManager {
 	}
 
 	/** Applies player poses, GUIs, render profile keyframes, environment overrides, effects, and camera path/shake at {@code tMs}. */
-	public static void applyFrameState(MinecraftClient client, double tMs) {
+	public static void applyFrameState(Minecraft client, double tMs) {
 		if (active == null) {
 			return;
 		}
@@ -690,7 +738,7 @@ public final class ReplayManager {
 		applyVisualAndCameraState(client, tMs);
 	}
 
-	public static void applyVisualAndCameraState(MinecraftClient client, double tMs) {
+	public static void applyVisualAndCameraState(Minecraft client, double tMs) {
 		if (active == null) {
 			return;
 		}
@@ -712,14 +760,14 @@ public final class ReplayManager {
 		return previousRender;
 	}
 
-	public static void restoreOnShutdown(MinecraftClient client) {
+	public static void restoreOnShutdown(Minecraft client) {
 		if (client == null || previousRender == null) {
 			return;
 		}
 		removeRenderOverrides(client);
 	}
 
-	public static void restart(MinecraftClient client) {
+	public static void restart(Minecraft client) {
 		Path file = activeFile;
 		if (file == null) {
 			return;
@@ -728,7 +776,7 @@ public final class ReplayManager {
 		play(client, file);
 	}
 
-	private static void stopKeepOverrides(MinecraftClient client) {
+	private static void stopKeepOverrides(Minecraft client) {
 		ReplayPlayback playback = active;
 		clearTransientVisualsAndAudio(client);
 		active = null;
@@ -740,6 +788,8 @@ public final class ReplayManager {
 		activeSegmentIndex = 0;
 		pendingSegmentIndex = -1;
 		pendingPaused = null;
+		pendingEditorReady = false;
+		pendingReadyPaused = null;
 		ReplayCameraController.onReplayStop(client);
 		ReplayPlayerController.onReplayStop(client);
 		ReplayGuiController.onReplayStop(client);
@@ -748,7 +798,7 @@ public final class ReplayManager {
 		}
 	}
 
-	private static void removeRenderOverrides(MinecraftClient client) {
+	private static void removeRenderOverrides(Minecraft client) {
 		if (previousRender != null) {
 			RenderProfiles.restore(client, previousRender);
 			previousRender = null;
@@ -777,11 +827,11 @@ public final class ReplayManager {
 		return Math.max(0.0, active.currentTimeMs() - active.clipOriginMs());
 	}
 
-	public static void stopPlayback(MinecraftClient client) {
+	public static void stopPlayback(Minecraft client) {
 		stop(client, false);
 	}
 
-	public static void stop(MinecraftClient client, boolean announce) {
+	public static void stop(Minecraft client, boolean announce) {
 		ReplayPlayback playback = active;
 		ReplayMusicPlayer.stop();
 		clearTransientVisualsAndAudio(client);
@@ -794,6 +844,8 @@ public final class ReplayManager {
 		activeSegmentIndex = 0;
 		pendingSegmentIndex = -1;
 		pendingPaused = null;
+		pendingEditorReady = false;
+		pendingReadyPaused = null;
 		ReplayCameraController.onReplayStop(client);
 		ReplayPlayerController.onReplayStop(client);
 		ReplayGuiController.onReplayStop(client);
@@ -802,19 +854,19 @@ public final class ReplayManager {
 			return;
 		}
 		playback.stop();
-		if (client.currentScreen instanceof DisconnectedScreen || client.currentScreen instanceof ReplayEditorScreen) {
-			client.setScreen(new TitleScreen());
+		if (VersionCompat.screen(client) instanceof DisconnectedScreen || VersionCompat.screen(client) instanceof ReplayEditorScreen) {
+			VersionCompat.setScreen(client, new TitleScreen());
 		}
 		removeRenderOverrides(client);
 		if (announce) {
-			message(client, Text.translatable("moment.replay.stopped"));
+			message(client, Component.translatable("moment.replay.stopped"));
 		}
 	}
 
-	private static void message(MinecraftClient client, Text text) {
-		if (ReplayExporter.isRunning() || client == null || client.inGameHud == null) {
+	private static void message(Minecraft client, Component text) {
+		if (ReplayExporter.isRunning() || client == null || client.gui == null) {
 			return;
 		}
-		client.inGameHud.getChatHud().addMessage(Text.literal("[Moment] ").append(text));
+		VersionCompat.addChatMessage(client, Component.literal("[Moment] ").append(text));
 	}
 }

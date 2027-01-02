@@ -3,14 +3,14 @@ package net.minex.moment.replay;
 import io.netty.channel.ChannelDuplexHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.embedded.EmbeddedChannel;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.handler.DecoderHandler;
-import net.minecraft.network.handler.NetworkStateTransitions;
-import net.minecraft.network.packet.Packet;
-import net.minecraft.network.packet.s2c.config.ReadyS2CPacket;
-import net.minecraft.network.state.ConfigurationStates;
-import net.minecraft.network.state.PlayStateFactories;
-import net.minecraft.registry.DynamicRegistryManager;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.PacketDecoder;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.UnconfiguredPipelineHandler;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.configuration.ClientboundFinishConfigurationPacket;
+import net.minecraft.network.protocol.configuration.ConfigurationProtocols;
+import net.minecraft.network.protocol.game.GameProtocols;
 import net.minex.moment.rec.MomentReader;
 import net.minex.moment.replay.ReplayLog;
 
@@ -29,15 +29,15 @@ public final class ReplayController implements AutoCloseable {
 	private final MomentReader reader;
 	private final EmbeddedChannel channel;
 	private final PacketSink sink = new PacketSink();
-	private final DynamicRegistryManager playRegistries;
+	private final RegistryAccess playRegistries;
 	private volatile boolean boundary;
 
-	public ReplayController(MomentReader reader, DynamicRegistryManager playRegistries) {
+	public ReplayController(MomentReader reader, RegistryAccess playRegistries) {
 		this.reader = reader;
 		this.playRegistries = playRegistries;
 		// recordings start at configuration entry by design (config-phase capture);
 		// login frames never exist in the file, so boot straight into config
-		this.channel = new EmbeddedChannel(new DecoderHandler<>(ConfigurationStates.S2C), sink);
+		this.channel = new EmbeddedChannel(new PacketDecoder<>(ConfigurationProtocols.CLIENTBOUND), sink);
 	}
 
 	/** Feeds every recorded frame as fast as the decoder can take it. */
@@ -65,7 +65,7 @@ public final class ReplayController implements AutoCloseable {
 	}
 
 	/** Proof entry: decode-hammer a recording at max speed and log counts. */
-	public static String replayFile(Path file, DynamicRegistryManager playRegistries) throws Exception {
+	public static String replayFile(Path file, RegistryAccess playRegistries) throws Exception {
 		try (MomentReader reader = new MomentReader(file);
 				ReplayController controller = new ReplayController(reader, playRegistries)) {
 			controller.pumpAll();
@@ -95,7 +95,7 @@ public final class ReplayController implements AutoCloseable {
 			if (!(msg instanceof Packet<?> packet)) {
 				return;
 			}
-			if (packet instanceof ReadyS2CPacket) {
+			if (packet instanceof ClientboundFinishConfigurationPacket) {
 				if (playRegistries == null) {
 					ReplayLog.LOGGER.info("play boundary reached: configuration decoded ({} packets)", counts[1]);
 					boundary = true;
@@ -103,13 +103,13 @@ public final class ReplayController implements AutoCloseable {
 				}
 				// the decoder already swapped itself for an inbound configurer;
 				// the transitioner is how vanilla installs the next-state decoder
-				channel.writeOutbound(NetworkStateTransitions.decoderTransitioner(
-						PlayStateFactories.S2C.bind(RegistryByteBuf.makeFactory(playRegistries))));
+				channel.writeOutbound(UnconfiguredPipelineHandler.setupInboundProtocol(
+						GameProtocols.CLIENTBOUND_TEMPLATE.bind(RegistryFriendlyByteBuf.decorator(playRegistries))));
 				phase = 2;
 				ReplayLog.LOGGER.info("play state bound: decoding play frames with the live registry manager");
 				return;
 			}
-			if (packet.transitionsNetworkState()) {
+			if (packet.isTerminal()) {
 				// e.g. a reconfiguration request; later slices may follow it
 				ReplayLog.LOGGER.info("phase-changing packet {} reached; stopping decode", packet.getClass().getSimpleName());
 				boundary = true;

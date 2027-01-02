@@ -1,40 +1,44 @@
 package net.minex.moment.client.mixin;
 
-import net.minecraft.entity.LivingEntity;
-import net.minecraft.entity.mob.ElytraFlightController;
+import net.minecraft.world.entity.ElytraAnimationState;
+import net.minecraft.world.entity.LivingEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
 /** Allows replay playback to synchronize item-use, swing, leaning, and elytra wing state cleanly. */
 @Mixin(LivingEntity.class)
 public interface LivingEntityReplayAccessor {
-	@Accessor("itemUseTimeLeft")
+	@Accessor("useItemRemaining")
 	void moment$setItemUseTimeLeft(int ticks);
 
-	@Accessor("lastHandSwingProgress")
+	//? if <26.3 {
+	@Accessor("oAttackAnim")
 	void moment$setLastHandSwingProgress(float swing);
+	//? }
 
-	@Accessor("leaningPitch")
+	@Accessor("swimAmount")
 	void moment$setLeaningPitch(float pitch);
 
-	@Accessor("lastLeaningPitch")
+	@Accessor("swimAmountO")
 	void moment$setLastLeaningPitch(float pitch);
 
-	@Accessor("glidingTicks")
+	@Accessor("fallFlyTicks")
 	void moment$setGlidingTicks(int ticks);
 
-	@Accessor("elytraFlightController")
-	ElytraFlightController moment$getElytraFlightController();
+	@Accessor("elytraAnimationState")
+	ElytraAnimationState moment$getElytraFlightController();
 
-	@Accessor("ticksSinceLastAttack")
+	@Accessor("attackStrengthTicker")
 	int moment$getTicksSinceLastAttack();
 
-	@Accessor("ticksSinceLastAttack")
+	@Accessor("attackStrengthTicker")
 	void moment$setTicksSinceLastAttack(int ticks);
 
-	@Accessor("ticksSinceHandEquipping")
+	//? if >=1.21.11 {
+	@Accessor("itemSwapTicker")
 	int moment$getTicksSinceHandEquipping();
 
-	@Accessor("ticksSinceHandEquipping")
+	@Accessor("itemSwapTicker")
 	void moment$setTicksSinceHandEquipping(int ticks);
+	//? }
 }

@@ -9,11 +9,15 @@ import imgui.flag.ImDrawFlags;
 import imgui.flag.ImGuiStyleVar;
 import imgui.flag.ImGuiWindowFlags;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.font.TextRenderer;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.GameMenuScreen;
-import net.minecraft.text.Text;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+//? if >=26.1 {
+/*import net.minecraft.client.gui.GuiGraphicsExtractor;*/
+//? } else {
+import net.minecraft.client.gui.GuiGraphics;
+//? }
+import net.minecraft.client.gui.screens.PauseScreen;
+import net.minecraft.network.chat.Component;
 import net.minex.moment.client.imgui.ImGuiBackend;
 import net.minex.moment.client.imgui.ImGuiIcons;
 import net.minex.moment.client.imgui.ImGuiTheme;
@@ -32,22 +36,42 @@ public final class ExportProgressOverlay {
 			return;
 		}
 		ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
-			if (screen instanceof GameMenuScreen) {
+			if (screen instanceof PauseScreen) {
+				//? if >=26.4 {
+				/*ScreenEvents.afterExtract(screen).register((s, context) -> {
+					if (ReplayExporter.isExporting()) {
+						drawPauseFallbackCard(context, Minecraft.getInstance().font,
+								12, 12, ReplayExporter.progress());
+					}
+				});*/
+				//? } else if >=26.1 {
+				/*ScreenEvents.afterExtract(screen).register((s, context, mouseX, mouseY, tickDelta) -> {
+					if (ReplayExporter.isExporting()) {
+						drawPauseFallbackCard(context, Minecraft.getInstance().font,
+								12, 12, ReplayExporter.progress());
+					}
+				});*/
+				//? } else {
 				ScreenEvents.afterRender(screen).register((s, context, mouseX, mouseY, tickDelta) -> {
 					if (ReplayExporter.isExporting()) {
-						drawPauseFallbackCard(context, MinecraftClient.getInstance().textRenderer,
+						drawPauseFallbackCard(context, Minecraft.getInstance().font,
 								12, 12, ReplayExporter.progress());
 					}
 				});
+				//? }
 			}
 		});
 	}
 
 	/** No-op in ImGui path: ImGuiBackend renders the progress card after PBO readback so it never enters the video. */
-	public static void renderOverlay(DrawContext context) {
+	//? if >=26.1 {
+	/*public static void renderOverlay(GuiGraphicsExtractor context) {*/
+	//? } else {
+	public static void renderOverlay(GuiGraphics context) {
+	//? }
 		if (ReplayExporter.isExporting() && !ReplayExporter.isPreviewRender()) {
-			int sw = context.getScaledWindowWidth();
-			int sh = context.getScaledWindowHeight();
+			int sw = context.guiWidth();
+			int sh = context.guiHeight();
 			context.fill(0, 0, sw, sh, 0xFF0C111E);
 		}
 	}
@@ -94,8 +118,8 @@ public final class ExportProgressOverlay {
 			ImGuiIcons.draw(dl, p.finishing() ? "check" : "export", wx + pad, wy + (hdrH - 14.0f) * 0.5f, 14.0f,
 					p.finishing() ? ImGuiTheme.SUCCESS : ImGuiTheme.ACCENT_GLOW);
 			String winTitle = p.finishing()
-					? Text.translatableWithFallback("moment.export.overlay.finalizing", "Finalizing video...").getString()
-					: Text.translatableWithFallback("moment.export.overlay.rendering", "Rendering Replay").getString();
+					? Component.translatableWithFallback("moment.export.overlay.finalizing", "Finalizing video...").getString()
+					: Component.translatableWithFallback("moment.export.overlay.rendering", "Rendering Replay").getString();
 			ImGui.pushFont(ImGuiBackend.fontMedium());
 			dl.addText(wx + pad + 22.0f, wy + (hdrH - ImGui.getTextLineHeight()) * 0.5f, ImGuiTheme.TEXT, winTitle);
 			ImGui.popFont();
@@ -154,7 +178,8 @@ public final class ExportProgressOverlay {
 		ImGui.popStyleVar();
 	}
 
-	private static void drawPauseFallbackCard(DrawContext context, TextRenderer font, int x, int y, ExportProgress p) {
+	//? if >=26.1 {
+	/*private static void drawPauseFallbackCard(GuiGraphicsExtractor context, Font font, int x, int y, ExportProgress p) {
 		int cardW = 296;
 		int cardH = 68;
 		context.fill(x, y, x + cardW, y + cardH, 0xF215171F);
@@ -165,8 +190,8 @@ public final class ExportProgressOverlay {
 
 		String title = p.finishing() ? "Finalizing video..." : "Rendering Replay";
 		String pctText = String.format(Locale.ROOT, "%.1f%%", p.percent());
-		context.drawText(font, title, x + 12, y + 9, 0xFFF2F4F8, false);
-		context.drawText(font, pctText, x + cardW - 12 - font.getWidth(pctText), y + 9, 0xFF60A5FA, false);
+		context.text(font, title, x + 12, y + 9, 0xFFF2F4F8, false);
+		context.text(font, pctText, x + cardW - 12 - font.width(pctText), y + 9, 0xFF60A5FA, false);
 
 		int barX = x + 12;
 		int barY = y + 25;
@@ -181,11 +206,45 @@ public final class ExportProgressOverlay {
 				p.framesRendered(), p.estimatedTotalFrames(), p.encoderId())
 				: String.format(Locale.ROOT, "Frame %d  (%s)",
 				p.framesRendered(), p.encoderId());
-		context.drawText(font, framesLine, x + 12, y + 37, 0xFFCBD5E1, false);
+		context.text(font, framesLine, x + 12, y + 37, 0xFFCBD5E1, false);
 		String eta = p.etaMs() >= 0 ? formatDuration(p.etaMs()) : "--:--";
-		context.drawText(font, String.format(Locale.ROOT, "ETA %s  |  %.1f fps", eta, p.effectiveFps()),
+		context.text(font, String.format(Locale.ROOT, "ETA %s  |  %.1f fps", eta, p.effectiveFps()),
+				x + 12, y + 51, 0xFF8B93A7, false);
+	}*/
+	//? } else {
+	private static void drawPauseFallbackCard(GuiGraphics context, Font font, int x, int y, ExportProgress p) {
+		int cardW = 296;
+		int cardH = 68;
+		context.fill(x, y, x + cardW, y + cardH, 0xF215171F);
+		context.fill(x, y, x + cardW, y + 1, 0xFF2B2F3D);
+		context.fill(x, y + cardH - 1, x + cardW, y + cardH, 0xFF2B2F3D);
+		context.fill(x, y, x + 1, y + cardH, 0xFF2B2F3D);
+		context.fill(x + cardW - 1, y, x + cardW, y + cardH, 0xFF2B2F3D);
+
+		String title = p.finishing() ? "Finalizing video..." : "Rendering Replay";
+		String pctText = String.format(Locale.ROOT, "%.1f%%", p.percent());
+		context.drawString(font, title, x + 12, y + 9, 0xFFF2F4F8, false);
+		context.drawString(font, pctText, x + cardW - 12 - font.width(pctText), y + 9, 0xFF60A5FA, false);
+
+		int barX = x + 12;
+		int barY = y + 25;
+		int barW = cardW - 24;
+		context.fill(barX, barY, barX + barW, barY + 5, 0xFF101218);
+		int fillW = (int) Math.round(barW * Math.max(0.0, Math.min(1.0, p.percent() / 100.0)));
+		if (fillW > 0) {
+			context.fill(barX, barY, barX + fillW, barY + 5, 0xFF3B82F6);
+		}
+		String framesLine = p.estimatedTotalFrames() > 0
+				? String.format(Locale.ROOT, "Frame %d / %d  (%s)",
+				p.framesRendered(), p.estimatedTotalFrames(), p.encoderId())
+				: String.format(Locale.ROOT, "Frame %d  (%s)",
+				p.framesRendered(), p.encoderId());
+		context.drawString(font, framesLine, x + 12, y + 37, 0xFFCBD5E1, false);
+		String eta = p.etaMs() >= 0 ? formatDuration(p.etaMs()) : "--:--";
+		context.drawString(font, String.format(Locale.ROOT, "ETA %s  |  %.1f fps", eta, p.effectiveFps()),
 				x + 12, y + 51, 0xFF8B93A7, false);
 	}
+	//? }
 
 	static String formatDuration(long millis) {
 		long totalSec = Math.max(0L, millis) / 1000L;

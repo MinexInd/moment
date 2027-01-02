@@ -5,10 +5,11 @@ import imgui.ImGui;
 import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiWindowFlags;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.text.Text;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
 import net.minex.moment.client.MomentClient;
+import net.minex.moment.client.compat.VersionCompat;
 import net.minex.moment.client.imgui.ImGuiBackend;
 import net.minex.moment.client.imgui.ImGuiScreen;
 import net.minex.moment.client.imgui.ImGuiTheme;
@@ -29,7 +30,7 @@ public final class MomentSettingsScreen extends ImGuiScreen {
 	private Tab tab = Tab.GENERAL;
 
 	public MomentSettingsScreen(Screen parent) {
-		super(Text.translatableWithFallback("moment.settings.title", "Moment Settings"));
+		super(Component.translatableWithFallback("moment.settings.title", "Moment Settings"));
 		this.parent = parent;
 		MomentClient.MomentSettings current = MomentClient.settings();
 		this.autoRecord = current.autoRecord();
@@ -45,15 +46,15 @@ public final class MomentSettingsScreen extends ImGuiScreen {
 	}
 
 	@Override
-	public void close() {
+	public void onClose() {
 		save();
-		if (this.client != null) {
-			this.client.setScreen(parent);
+		if (this.minecraft != null) {
+			VersionCompat.setScreen(this.minecraft, parent);
 		}
 	}
 
 	@Override
-	public void buildImGui(MinecraftClient client) {
+	public void buildImGui(Minecraft client) {
 		float dw = ImGui.getIO().getDisplaySizeX();
 		float dh = ImGui.getIO().getDisplaySizeY();
 		ImDrawList bg = ImGui.getBackgroundDrawList();
@@ -102,14 +103,14 @@ public final class MomentSettingsScreen extends ImGuiScreen {
 			float doneW = 94.0f;
 			ImGui.setCursorPos(winW - doneW - 16.0f, winH - 38.0f);
 			if (ImGuiTheme.chromeButton("##set_done", null, "Done", doneW, 30.0f, ImGuiTheme.ButtonKind.PRIMARY)) {
-				close();
+				onClose();
 			}
 		}
 		ImGui.end();
 		ImGui.popStyleColor();
 		ImGui.popStyleVar();
 		if (closeClicked) {
-			close();
+			onClose();
 		}
 	}
 

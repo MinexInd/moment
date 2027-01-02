@@ -3,13 +3,13 @@ package net.minex.moment.mixin;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPipeline;
-import net.minecraft.network.ClientConnection;
-import net.minecraft.network.DisconnectionInfo;
-import net.minecraft.network.NetworkPhase;
-import net.minecraft.network.NetworkSide;
-import net.minecraft.network.handler.PacketSizeLogger;
-import net.minecraft.network.listener.PacketListener;
-import net.minecraft.network.state.NetworkState;
+import net.minecraft.network.BandwidthDebugMonitor;
+import net.minecraft.network.Connection;
+import net.minecraft.network.ConnectionProtocol;
+import net.minecraft.network.DisconnectionDetails;
+import net.minecraft.network.PacketListener;
+import net.minecraft.network.ProtocolInfo;
+import net.minecraft.network.protocol.PacketFlow;
 import net.minex.moment.capture.CaptureTeeHandler;
 import net.minex.moment.capture.ClientboundCapture;
 import net.minex.moment.replay.ReplayLink;
@@ -22,38 +22,38 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(ClientConnection.class)
+@Mixin(Connection.class)
 public abstract class ClientConnectionMixin {
 	@Shadow
 	private Channel channel;
 
 	@Shadow
 	@Final
-	private NetworkSide side;
+	private PacketFlow receiving;
 
-	@Inject(method = "addHandlers", at = @At("TAIL"))
-	private static void moment$insertTee(ChannelPipeline pipeline, NetworkSide side, boolean local, @Nullable PacketSizeLogger packetSizeLogger, CallbackInfo info) {
-		if (side == NetworkSide.CLIENTBOUND) {
+	@Inject(method = "configureSerialization", at = @At("TAIL"))
+	private static void moment$insertTee(ChannelPipeline pipeline, PacketFlow side, boolean local, @Nullable BandwidthDebugMonitor packetSizeLogger, CallbackInfo info) {
+		if (side == PacketFlow.CLIENTBOUND) {
 			moment$ensureTeeBeforeDecoder(pipeline);
 		}
 	}
 
-	@Inject(method = "setCompressionThreshold", at = @At("TAIL"))
+	@Inject(method = "setupCompression", at = @At("TAIL"))
 	private void moment$onCompressionChanged(int compressionThreshold, boolean rejectsBadPackets, CallbackInfo info) {
-		if (this instanceof ReplayLink || this.side != NetworkSide.CLIENTBOUND || this.channel == null) {
+		if (this instanceof ReplayLink || this.receiving != PacketFlow.CLIENTBOUND || this.channel == null) {
 			return;
 		}
 		moment$ensureTeeBeforeDecoder(this.channel.pipeline());
 	}
 
 	// hook HEAD so the new session is active before vanilla switches the Netty decoder
-	@Inject(method = "transitionInbound", at = @At("HEAD"))
-	private <T extends PacketListener> void moment$onTransitionInbound(NetworkState<T> state, T packetListener, CallbackInfo info) {
-		if (this instanceof ReplayLink || this.side != NetworkSide.CLIENTBOUND || state.side() != NetworkSide.CLIENTBOUND) {
+	@Inject(method = "setupInboundProtocol", at = @At("HEAD"))
+	private <T extends PacketListener> void moment$onTransitionInbound(ProtocolInfo<T> state, T packetListener, CallbackInfo info) {
+		if (this instanceof ReplayLink || this.receiving != PacketFlow.CLIENTBOUND || state.flow() != PacketFlow.CLIENTBOUND) {
 			return;
 		}
-		NetworkPhase phase = state.id();
-		if (phase != NetworkPhase.CONFIGURATION && phase != NetworkPhase.PLAY) {
+		ConnectionProtocol phase = state.id();
+		if (phase != ConnectionProtocol.CONFIGURATION && phase != ConnectionProtocol.PLAY) {
 			return;
 		}
 		if (this.channel != null) {
@@ -64,7 +64,7 @@ public abstract class ClientConnectionMixin {
 
 	@Inject(method = "channelActive", at = @At("TAIL"))
 	private void moment$onChannelActive(ChannelHandlerContext context, CallbackInfo info) {
-		if (this instanceof ReplayLink || this.side != NetworkSide.CLIENTBOUND) {
+		if (this instanceof ReplayLink || this.receiving != PacketFlow.CLIENTBOUND) {
 			return;
 		}
 		Channel ch = this.channel != null ? this.channel : context.channel();
@@ -73,9 +73,9 @@ public abstract class ClientConnectionMixin {
 		}
 	}
 
-	@Inject(method = "disconnect(Lnet/minecraft/network/DisconnectionInfo;)V", at = @At("HEAD"))
-	private void moment$onDisconnect(DisconnectionInfo info, CallbackInfo ci) {
-		if (this instanceof ReplayLink || this.side != NetworkSide.CLIENTBOUND) {
+	@Inject(method = "disconnect(Lnet/minecraft/network/DisconnectionDetails;)V", at = @At("HEAD"))
+	private void moment$onDisconnect(DisconnectionDetails info, CallbackInfo ci) {
+		if (this instanceof ReplayLink || this.receiving != PacketFlow.CLIENTBOUND) {
 			return;
 		}
 		if (this.channel != null) {
@@ -85,7 +85,7 @@ public abstract class ClientConnectionMixin {
 
 	@Inject(method = "channelInactive", at = @At("TAIL"))
 	private void moment$onChannelInactive(ChannelHandlerContext context, CallbackInfo info) {
-		if (this instanceof ReplayLink || this.side != NetworkSide.CLIENTBOUND) {
+		if (this instanceof ReplayLink || this.receiving != PacketFlow.CLIENTBOUND) {
 			return;
 		}
 		Channel ch = this.channel != null ? this.channel : context.channel();

@@ -1,14 +1,15 @@
 package net.minex.moment.client.replay;
 
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.option.KeyBinding;
-import net.minecraft.client.option.Perspective;
-import net.minecraft.client.render.Camera;
-import net.minecraft.client.util.InputUtil;
-import net.minecraft.util.math.Vec3d;
+import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.client.Camera;
+import net.minecraft.client.CameraType;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.phys.Vec3;
+import net.minex.moment.client.compat.VersionCompat;
+import net.minex.moment.client.compat.VersionCompat;
 import net.minex.moment.client.export.ReplayExporter;
 import net.minex.moment.client.mixin.KeyBindingAccessor;
-import org.lwjgl.glfw.GLFW;
 
 /**
  * Manages replay camera modes (First-Person, Spectator/3rd-Person, Detached Freecam),
@@ -39,25 +40,25 @@ public final class ReplayCameraController {
 	private static float shakeRoll;
 	private static double flySpeed = DEFAULT_FLY_SPEED;
 	private static long lastFrameNanos;
-	private static Perspective savedPerspective;
-	private static KeyBinding rollLeftKey;
-	private static KeyBinding rollRightKey;
-	private static KeyBinding rollResetKey;
+	private static CameraType savedPerspective;
+	private static KeyMapping rollLeftKey;
+	private static KeyMapping rollRightKey;
+	private static KeyMapping rollResetKey;
 
 	private ReplayCameraController() {
 	}
 
-	public static void registerRollKeys(KeyBinding left, KeyBinding right, KeyBinding reset) {
+	public static void registerRollKeys(KeyMapping left, KeyMapping right, KeyMapping reset) {
 		rollLeftKey = left;
 		rollRightKey = right;
 		rollResetKey = reset;
 	}
 
-	public static void onReplayStart(MinecraftClient client) {
+	public static void onReplayStart(Minecraft client) {
 		onReplayStart(client, ReplayExporter.isExporting());
 	}
 
-	public static void onReplayStart(MinecraftClient client, boolean startInFirstPerson) {
+	public static void onReplayStart(Minecraft client, boolean startInFirstPerson) {
 		mode = startInFirstPerson ? CameraMode.FIRST_PERSON : CameraMode.FREECAM;
 		poseInitialized = false;
 		freecamInitialized = false;
@@ -69,14 +70,14 @@ public final class ReplayCameraController {
 		flySpeed = DEFAULT_FLY_SPEED;
 		lastFrameNanos = System.nanoTime();
 		if (client != null && client.options != null) {
-			savedPerspective = client.options.getPerspective();
+			savedPerspective = client.options.getCameraType();
 			if (startInFirstPerson) {
-				client.options.setPerspective(Perspective.FIRST_PERSON);
+				client.options.setCameraType(CameraType.FIRST_PERSON);
 			}
 		}
 	}
 
-	public static void onReplayStop(MinecraftClient client) {
+	public static void onReplayStop(Minecraft client) {
 		mode = CameraMode.FREECAM;
 		poseInitialized = false;
 		freecamInitialized = false;
@@ -86,7 +87,7 @@ public final class ReplayCameraController {
 		shakeYaw = shakePitch = shakeRoll = 0.0f;
 		fovOverride = -1.0f;
 		if (client != null && client.options != null && savedPerspective != null) {
-			client.options.setPerspective(savedPerspective);
+			client.options.setCameraType(savedPerspective);
 		}
 		savedPerspective = null;
 	}
@@ -99,7 +100,7 @@ public final class ReplayCameraController {
 		return poseInitialized;
 	}
 
-	public static void setMode(MinecraftClient client, CameraMode newMode) {
+	public static void setMode(Minecraft client, CameraMode newMode) {
 		if (newMode == null || mode == newMode) {
 			return;
 		}
@@ -114,9 +115,9 @@ public final class ReplayCameraController {
 		}
 		if (client != null && client.options != null) {
 			if (newMode == CameraMode.FIRST_PERSON) {
-				client.options.setPerspective(Perspective.FIRST_PERSON);
+				client.options.setCameraType(CameraType.FIRST_PERSON);
 			} else if (newMode == CameraMode.SPECTATOR_FOLLOW) {
-				client.options.setPerspective(Perspective.THIRD_PERSON_BACK);
+				client.options.setCameraType(CameraType.THIRD_PERSON_BACK);
 			}
 		}
 		if (!isFirstPersonPov()) {
@@ -125,7 +126,7 @@ public final class ReplayCameraController {
 	}
 
 	/** Toggles cleanly between Free Cam and 1st-person Spectate Player POV. */
-	public static void toggleSpectatePov(MinecraftClient client) {
+	public static void toggleSpectatePov(Minecraft client) {
 		if (mode == CameraMode.FREECAM) {
 			setMode(client, CameraMode.FIRST_PERSON);
 		} else {
@@ -133,7 +134,7 @@ public final class ReplayCameraController {
 		}
 	}
 
-	public static CameraMode cycleMode(MinecraftClient client) {
+	public static CameraMode cycleMode(Minecraft client) {
 		CameraMode next = switch (mode) {
 			case FREECAM -> CameraMode.FIRST_PERSON;
 			case FIRST_PERSON -> CameraMode.SPECTATOR_FOLLOW;
@@ -148,8 +149,8 @@ public final class ReplayCameraController {
 		if (!ReplayManager.isActive() || mode != CameraMode.FIRST_PERSON) {
 			return false;
 		}
-		MinecraftClient client = MinecraftClient.getInstance();
-		return client == null || client.options == null || client.options.getPerspective().isFirstPerson();
+		Minecraft client = Minecraft.getInstance();
+		return client == null || client.options == null || client.options.getCameraType().isFirstPerson();
 	}
 
 	/** True when camera is attached to the recorded player in either 1st-person or 3rd-person follow mode. */
@@ -181,7 +182,7 @@ public final class ReplayCameraController {
 		if (ReplayExporter.isExporting()) {
 			return !ReplayExporter.shouldShowHudInExport() || !EnvironmentOverride.isElementVisible(elem);
 		}
-		if (MinecraftClient.getInstance().currentScreen instanceof ReplayEditorScreen) {
+		if (VersionCompat.screen(Minecraft.getInstance()) instanceof ReplayEditorScreen) {
 			return !EnvironmentOverride.isElementVisible(elem);
 		}
 		if (!EnvironmentOverride.isElementVisible(elem)) {
@@ -191,19 +192,19 @@ public final class ReplayCameraController {
 		return project != null && !project.includeHudAndGuis();
 	}
 
-	public static void ensureFreecamSpawned(MinecraftClient client) {
+	public static void ensureFreecamSpawned(Minecraft client) {
 		if (isFreecam() && !freecamInitialized && client != null && client.player != null) {
 			focusOnPlayer(client);
 		}
 	}
 
 	/** Places Free Cam ~3.0 blocks behind and ~1.6 blocks above the recorded player looking slightly down (~18 deg). */
-	public static void focusOnPlayer(MinecraftClient client) {
+	public static void focusOnPlayer(Minecraft client) {
 		if (client == null || client.player == null) {
 			return;
 		}
 		var player = client.player;
-		float pyaw = player.getYaw();
+		float pyaw = player.getYRot();
 		double yawRad = Math.toRadians(pyaw);
 		double fx = -Math.sin(yawRad);
 		double fz = Math.cos(yawRad);
@@ -218,18 +219,23 @@ public final class ReplayCameraController {
 		freecamInitialized = true;
 	}
 
-	private static void seedFreecamFromPlayer(MinecraftClient client) {
+	private static void seedFreecamFromPlayer(Minecraft client) {
 		if (client == null) {
 			return;
 		}
-		Camera cam = client.gameRenderer != null ? client.gameRenderer.getCamera() : null;
-		if (mode == CameraMode.SPECTATOR_FOLLOW && cam != null && cam.isReady()) {
-			Vec3d pos = cam.getCameraPos();
+		Camera cam = client.gameRenderer != null ? VersionCompat.mainCamera(client) : null;
+		if (mode == CameraMode.SPECTATOR_FOLLOW && cam != null && cam.isInitialized()) {
+			Vec3 pos = cam.position();
 			x = pos.x;
 			y = pos.y;
 			z = pos.z;
-			yaw = cam.getYaw();
-			pitch = clampPitch(cam.getPitch());
+			//? if >=1.21.11 {
+			yaw = cam.yRot();
+			pitch = clampPitch(cam.xRot());
+			//? } else {
+			/*yaw = cam.getYRot();*/
+			/*pitch = clampPitch(cam.getXRot());*/
+			//? }
 			roll = 0.0f;
 			vx = vy = vz = 0.0;
 			poseInitialized = true;
@@ -238,7 +244,7 @@ public final class ReplayCameraController {
 		}
 		if (client.player != null) {
 			var player = client.player;
-			float pyaw = player.getYaw();
+			float pyaw = player.getYRot();
 			double yawRad = Math.toRadians(pyaw);
 			double fx = -Math.sin(yawRad);
 			double fz = Math.cos(yawRad);
@@ -246,7 +252,7 @@ public final class ReplayCameraController {
 			y = player.getEyeY() + 0.4;
 			z = player.getZ() - fz * 1.8;
 			yaw = pyaw;
-			pitch = clampPitch(player.getPitch());
+			pitch = clampPitch(player.getXRot());
 			roll = 0.0f;
 			vx = vy = vz = 0.0;
 			poseInitialized = true;
@@ -256,18 +262,23 @@ public final class ReplayCameraController {
 		seedFromClientCamera(client);
 	}
 
-	public static void seedFromClientCamera(MinecraftClient client) {
+	public static void seedFromClientCamera(Minecraft client) {
 		if (client == null) {
 			return;
 		}
-		Camera cam = client.gameRenderer != null ? client.gameRenderer.getCamera() : null;
-		if (cam != null && cam.isReady()) {
-			Vec3d pos = cam.getCameraPos();
+		Camera cam = client.gameRenderer != null ? VersionCompat.mainCamera(client) : null;
+		if (cam != null && cam.isInitialized()) {
+			Vec3 pos = cam.position();
 			x = pos.x;
 			y = pos.y;
 			z = pos.z;
-			yaw = cam.getYaw();
-			pitch = clampPitch(cam.getPitch());
+			//? if >=1.21.11 {
+			yaw = cam.yRot();
+			pitch = clampPitch(cam.xRot());
+			//? } else {
+			/*yaw = cam.getYRot();*/
+			/*pitch = clampPitch(cam.getXRot());*/
+			//? }
 			roll = 0.0f;
 			poseInitialized = true;
 			freecamInitialized = true;
@@ -361,7 +372,7 @@ public final class ReplayCameraController {
 		return shakeRoll;
 	}
 
-	public static void updateFreecam(MinecraftClient client, boolean allowKeyboardMotion) {
+	public static void updateFreecam(Minecraft client, boolean allowKeyboardMotion) {
 		long now = System.nanoTime();
 		double dt = lastFrameNanos == 0L ? 0.016 : Math.min(0.1, (now - lastFrameNanos) / 1_000_000_000.0);
 		lastFrameNanos = now;
@@ -387,16 +398,16 @@ public final class ReplayCameraController {
 		}
 
 		double forward = 0.0;
-		if (isKeyHeld(client, client.options.forwardKey)) forward += 1.0;
-		if (isKeyHeld(client, client.options.backKey)) forward -= 1.0;
+		if (isKeyHeld(client, client.options.keyUp)) forward += 1.0;
+		if (isKeyHeld(client, client.options.keyDown)) forward -= 1.0;
 
 		double strafe = 0.0;
-		if (isKeyHeld(client, client.options.rightKey)) strafe += 1.0;
-		if (isKeyHeld(client, client.options.leftKey)) strafe -= 1.0;
+		if (isKeyHeld(client, client.options.keyRight)) strafe += 1.0;
+		if (isKeyHeld(client, client.options.keyLeft)) strafe -= 1.0;
 
 		double vertical = 0.0;
-		if (isKeyHeld(client, client.options.jumpKey)) vertical += 1.0;
-		if (isKeyHeld(client, client.options.sneakKey)) vertical -= 1.0;
+		if (isKeyHeld(client, client.options.keyJump)) vertical += 1.0;
+		if (isKeyHeld(client, client.options.keyShift)) vertical -= 1.0;
 
 		// Only apply camera roll via explicit user-bound roll keys (unbound by default so ESDF never rolls!)
 		if (isKeyHeld(client, rollResetKey)) {
@@ -413,7 +424,7 @@ public final class ReplayCameraController {
 			}
 		}
 
-		double speed = flySpeed * (isKeyHeld(client, client.options.sprintKey) ? 2.0 : 1.0);
+		double speed = flySpeed * (isKeyHeld(client, client.options.keySprint) ? 2.0 : 1.0);
 		double yawRad = Math.toRadians(yaw);
 
 		// Creative-mode horizontal plane: WASD stays level regardless of pitch; Space/Shift move straight up/down
@@ -501,47 +512,57 @@ public final class ReplayCameraController {
 	}
 
 	/** Checks both KeyBinding.isPressed() and raw GLFW bound key state so ESDF/custom binds fly inside Screens too. */
-	public static boolean isKeyHeld(MinecraftClient client, KeyBinding kb) {
+	public static boolean isKeyHeld(Minecraft client, KeyMapping kb) {
 		if (kb == null || kb.isUnbound()) {
 			return false;
 		}
-		if (kb.isPressed()) {
+		if (kb.isDown()) {
 			return true;
 		}
 		if (client == null || client.getWindow() == null) {
 			return false;
 		}
-		InputUtil.Key bound = ((KeyBindingAccessor) kb).moment$getBoundKey();
-		if (bound == null || bound == InputUtil.UNKNOWN_KEY) {
+		InputConstants.Key bound = ((KeyBindingAccessor) kb).moment$getBoundKey();
+		if (bound == null || bound == InputConstants.UNKNOWN) {
 			return false;
 		}
-		if (bound.getCategory() == InputUtil.Type.KEYSYM) {
-			return InputUtil.isKeyPressed(client.getWindow(), bound.getCode());
+		//? if >=26.3 {
+		/*if (bound.getType() == InputConstants.Type.KEYBOARD) {
+			return InputConstants.isKeyDown(bound.getValue());
+		}*/
+		//? } else {
+		if (bound.getType() == InputConstants.Type.KEYSYM) {
+			return InputConstants.isKeyDown(client.getWindow(), bound.getValue());
 		}
-		if (bound.getCategory() == InputUtil.Type.MOUSE) {
-			return GLFW.glfwGetMouseButton(client.getWindow().getHandle(), bound.getCode()) == GLFW.GLFW_PRESS;
+		//? }
+		if (bound.getType() == InputConstants.Type.MOUSE) {
+			return VersionCompat.isMouseButtonDown(client, bound.getValue());
 		}
 		return false;
 	}
 
 	/** True when {@code keyCode} is bound to any movement/jump/sneak/sprint key so single-letter shortcuts never collide with ESDF. */
-	public static boolean matchesMovementKey(MinecraftClient client, int keyCode) {
-		if (client == null || client.options == null || keyCode == GLFW.GLFW_KEY_UNKNOWN) {
+	public static boolean matchesMovementKey(Minecraft client, int keyCode) {
+		if (client == null || client.options == null || keyCode == InputConstants.UNKNOWN.getValue()) {
 			return false;
 		}
-		return matchesKey(client.options.forwardKey, keyCode)
-				|| matchesKey(client.options.backKey, keyCode)
-				|| matchesKey(client.options.leftKey, keyCode)
-				|| matchesKey(client.options.rightKey, keyCode)
-				|| matchesKey(client.options.jumpKey, keyCode)
-				|| matchesKey(client.options.sneakKey, keyCode)
-				|| matchesKey(client.options.sprintKey, keyCode);
+		return matchesKey(client.options.keyUp, keyCode)
+				|| matchesKey(client.options.keyDown, keyCode)
+				|| matchesKey(client.options.keyLeft, keyCode)
+				|| matchesKey(client.options.keyRight, keyCode)
+				|| matchesKey(client.options.keyJump, keyCode)
+				|| matchesKey(client.options.keyShift, keyCode)
+				|| matchesKey(client.options.keySprint, keyCode);
 	}
 
-	private static boolean matchesKey(KeyBinding kb, int keyCode) {
+	private static boolean matchesKey(KeyMapping kb, int keyCode) {
 		if (kb == null || kb.isUnbound()) return false;
-		InputUtil.Key bound = ((KeyBindingAccessor) kb).moment$getBoundKey();
-		return bound != null && bound.getCategory() == InputUtil.Type.KEYSYM && bound.getCode() == keyCode;
+		InputConstants.Key bound = ((KeyBindingAccessor) kb).moment$getBoundKey();
+		//? if >=26.3 {
+		/*return bound != null && bound.getType() == InputConstants.Type.KEYBOARD && bound.getValue() == keyCode;*/
+		//? } else {
+		return bound != null && bound.getType() == InputConstants.Type.KEYSYM && bound.getValue() == keyCode;
+		//? }
 	}
 
 	private static float clampPitch(float p) {

@@ -2,19 +2,23 @@ package net.minex.moment.client.mixin;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.network.ClientPlayNetworkHandler;
-import net.minecraft.client.network.ClientPlayerInteractionManager;
-import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.item.ItemStack;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.listener.ClientPlayPacketListener;
-import net.minecraft.network.packet.Packet;
-import net.minecraft.network.packet.s2c.play.ScreenHandlerSlotUpdateS2CPacket;
-import net.minecraft.network.state.PlayStateFactories;
-import net.minecraft.registry.DynamicRegistryManager;
-import net.minecraft.screen.slot.SlotActionType;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.multiplayer.MultiPlayerGameMode;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
+import net.minecraft.network.protocol.game.GameProtocols;
+import net.minecraft.world.entity.player.Player;
+//? if >=26.1 {
+/*import net.minecraft.world.inventory.ContainerInput;*/
+//? } else {
+import net.minecraft.world.inventory.ClickType;
+//? }
+import net.minecraft.world.item.ItemStack;
 import net.minex.moment.capture.CaptureSession;
 import net.minex.moment.capture.ClientboundCapture;
 import net.minex.moment.client.replay.ReplayManager;
@@ -28,20 +32,35 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /** Captures inventory/container slot clicks and creative slot edits during live gameplay. */
-@Mixin(ClientPlayerInteractionManager.class)
+@Mixin(MultiPlayerGameMode.class)
 public class ClientPlayerInteractionManagerMixin {
-	@Shadow @Final private MinecraftClient client;
-	@Shadow @Final private ClientPlayNetworkHandler networkHandler;
+	@Shadow @Final private Minecraft minecraft;
+	@Shadow @Final private ClientPacketListener connection;
 
 	@Unique
-	private static DynamicRegistryManager moment$cachedRegistries;
+	private static RegistryAccess moment$cachedRegistries;
 	@Unique
-	private static PacketCodec<ByteBuf, Packet<? super ClientPlayPacketListener>> moment$cachedPlayS2cCodec;
+	private static StreamCodec<ByteBuf, Packet<? super ClientGamePacketListener>> moment$cachedPlayS2cCodec;
 
-	@Inject(method = "clickSlot(IIILnet/minecraft/screen/slot/SlotActionType;Lnet/minecraft/entity/player/PlayerEntity;)V",
+	//? if >=26.1 {
+	/*@Inject(method = "handleContainerInput(IIILnet/minecraft/world/inventory/ContainerInput;Lnet/minecraft/world/entity/player/Player;)V",
 			at = @At("HEAD"))
-	private void moment$recordSlotClick(int syncId, int slotId, int button, SlotActionType actionType,
-			PlayerEntity player, CallbackInfo ci) {
+	private void moment$recordSlotClick(int syncId, int slotId, int button, ContainerInput actionType,
+			Player player, CallbackInfo ci) {
+		if (!ReplayManager.isActive() && actionType != null) {
+			ClientboundCapture.recordClientEvent(
+					MomentFormat.EVT_SLOT_CLICK,
+					slotId,
+					(float) button,
+					(float) actionType.ordinal(),
+					String.valueOf(syncId));
+		}
+	}*/
+	//? } else {
+	@Inject(method = "handleInventoryMouseClick(IIILnet/minecraft/world/inventory/ClickType;Lnet/minecraft/world/entity/player/Player;)V",
+			at = @At("HEAD"))
+	private void moment$recordSlotClick(int syncId, int slotId, int button, ClickType actionType,
+			Player player, CallbackInfo ci) {
 		if (!ReplayManager.isActive() && actionType != null) {
 			ClientboundCapture.recordClientEvent(
 					MomentFormat.EVT_SLOT_CLICK,
@@ -51,21 +70,22 @@ public class ClientPlayerInteractionManagerMixin {
 					String.valueOf(syncId));
 		}
 	}
+	//? }
 
 	// Server marks creative slots as already received and skips S2C echo, so record the slot update directly.
-	@Inject(method = "clickCreativeStack(Lnet/minecraft/item/ItemStack;I)V", at = @At("HEAD"))
+	@Inject(method = "handleCreativeModeItemAdd(Lnet/minecraft/world/item/ItemStack;I)V", at = @At("HEAD"))
 	private void moment$recordCreativeSlotUpdate(ItemStack stack, int slotId, CallbackInfo ci) {
 		if (ReplayManager.isActive() || stack == null || slotId < 1 || slotId > 45) {
 			return;
 		}
-		if (client.player == null || !client.player.isInCreativeMode() || networkHandler == null) {
+		if (minecraft.player == null || !minecraft.player.hasInfiniteMaterials() || connection == null) {
 			return;
 		}
 		CaptureSession session = ClientboundCapture.active();
 		if (session == null || !session.hasEnteredPlay() || session.isPaused()) {
 			return;
 		}
-		DynamicRegistryManager registries = networkHandler.getRegistryManager();
+		RegistryAccess registries = connection.registryAccess();
 		if (registries == null) {
 			return;
 		}
@@ -76,16 +96,16 @@ public class ClientPlayerInteractionManagerMixin {
 	}
 
 	@Unique
-	private static byte[] moment$encodeSlotUpdate(DynamicRegistryManager registries, int slotId, ItemStack stack) {
-		PacketCodec<ByteBuf, Packet<? super ClientPlayPacketListener>> codec = moment$cachedPlayS2cCodec;
+	private static byte[] moment$encodeSlotUpdate(RegistryAccess registries, int slotId, ItemStack stack) {
+		StreamCodec<ByteBuf, Packet<? super ClientGamePacketListener>> codec = moment$cachedPlayS2cCodec;
 		if (codec == null || moment$cachedRegistries != registries) {
-			codec = PlayStateFactories.S2C.bind(RegistryByteBuf.makeFactory(registries)).codec();
+			codec = GameProtocols.CLIENTBOUND_TEMPLATE.bind(RegistryFriendlyByteBuf.decorator(registries)).codec();
 			moment$cachedRegistries = registries;
 			moment$cachedPlayS2cCodec = codec;
 		}
 		ByteBuf buf = Unpooled.buffer(64);
 		try {
-			codec.encode(buf, new ScreenHandlerSlotUpdateS2CPacket(0, 0, slotId, stack));
+			codec.encode(buf, new ClientboundContainerSetSlotPacket(0, 0, slotId, stack));
 			byte[] out = new byte[buf.readableBytes()];
 			buf.readBytes(out);
 			return out;

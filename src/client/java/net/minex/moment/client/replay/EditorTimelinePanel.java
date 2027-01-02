@@ -7,7 +7,7 @@ import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiStyleVar;
 import imgui.flag.ImGuiWindowFlags;
-import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.Minecraft;
 import net.minex.moment.client.imgui.ImGuiBackend;
 import net.minex.moment.client.imgui.ImGuiTheme;
 import net.minex.moment.rec.MomentFormat;
@@ -36,7 +36,7 @@ final class EditorTimelinePanel {
 	private EditorTimelinePanel() {
 	}
 
-	static void draw(ReplayEditorScreen editor, MinecraftClient client, ReplayPlayback playback, float displayW, float displayH) {
+	static void draw(ReplayEditorScreen editor, Minecraft client, ReplayPlayback playback, float displayW, float displayH) {
 		ReplayProject project = ReplayManager.activeProject();
 		float height = editor.timelineHeight();
 		float dockTop = displayH - height;
@@ -160,7 +160,7 @@ final class EditorTimelinePanel {
 
 	private static void drawTrackCard(
 			ReplayEditorScreen editor,
-			MinecraftClient client,
+			Minecraft client,
 			ReplayPlayback playback,
 			ReplayProject project,
 			float displayW,
@@ -394,7 +394,7 @@ final class EditorTimelinePanel {
 
 	private static void handleMouseDown(
 			ReplayEditorScreen editor,
-			MinecraftClient client,
+			Minecraft client,
 			ReplayPlayback playback,
 			ReplayProject project,
 			List<ClipLayout> layouts,
@@ -533,7 +533,7 @@ final class EditorTimelinePanel {
 
 	private static void handleMouseDrag(
 			ReplayEditorScreen editor,
-			MinecraftClient client,
+			Minecraft client,
 			ReplayPlayback playback,
 			ReplayProject project,
 			float mx,

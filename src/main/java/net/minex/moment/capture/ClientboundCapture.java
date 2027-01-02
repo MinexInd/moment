@@ -1,7 +1,11 @@
 package net.minex.moment.capture;
 
-import net.minecraft.network.NetworkPhase;
+import net.minecraft.network.ConnectionProtocol;
+//? if >=1.21.11 {
 import net.minecraft.util.Util;
+//? } else {
+/*import net.minecraft.Util;*/
+//? }
 import net.minex.moment.rec.MomentReader;
 import net.minex.moment.rec.MomentWriter;
 
@@ -147,14 +151,14 @@ public final class ClientboundCapture {
 		return config;
 	}
 
-	public static void onListenerTransition(NetworkPhase phase) {
+	public static void onListenerTransition(ConnectionProtocol phase) {
 		onListenerTransition(phase, null);
 	}
 
-	public static void onListenerTransition(NetworkPhase phase, Object ownerChannel) {
+	public static void onListenerTransition(ConnectionProtocol phase, Object ownerChannel) {
 		recoverOrphanedRecordingsOnce();
 		CaptureConfig cfg = config;
-		if (phase == NetworkPhase.CONFIGURATION) {
+		if (phase == ConnectionProtocol.CONFIGURATION) {
 			CaptureSession current = ACTIVE.get();
 			CaptureSession toClose = null;
 			if (current != null) {
@@ -174,7 +178,7 @@ public final class ClientboundCapture {
 			if (toClose != null) {
 				closeSessionAsync(toClose);
 			}
-		} else if (phase == NetworkPhase.PLAY) {
+		} else if (phase == ConnectionProtocol.PLAY) {
 			CaptureSession current = ACTIVE.get();
 			if (current != null && current.matchesOwner(ownerChannel)) {
 				current.markEnteredPlay(readContext());
@@ -424,9 +428,9 @@ public final class ClientboundCapture {
 		}
 		try {
 			Path dir = recordingsDirOverride != null ? recordingsDirOverride : CaptureSession.defaultRecordingsDir();
-			LongSupplier clock = nanoClockOverride != null ? nanoClockOverride : Util::getMeasuringTimeNano;
+			LongSupplier clock = nanoClockOverride != null ? nanoClockOverride : Util::getNanos;
 			CaptureSession session = CaptureSession.start(
-					dir, origin, playable, standby, readContext(), config, clock, Util.getIoWorkerExecutor(), ownerChannel);
+					dir, origin, playable, standby, readContext(), config, clock, Util.ioPool(), ownerChannel);
 			if (!ACTIVE.compareAndSet(null, session)) {
 				session.cancel();
 				return;

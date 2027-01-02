@@ -6,10 +6,10 @@ import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImString;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.text.Text;
-import net.minecraft.util.Util;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+import net.minex.moment.client.compat.VersionCompat;
 import net.minex.moment.client.imgui.ImGuiBackend;
 import net.minex.moment.client.imgui.ImGuiScreen;
 import net.minex.moment.client.imgui.ImGuiTheme;
@@ -67,7 +67,7 @@ public final class ExportSettingsScreen extends ImGuiScreen {
 	private String statusNote = "";
 
 	public ExportSettingsScreen(Screen parent, Path replayFile, long durationMs, ReplayProject project) {
-		super(Text.translatableWithFallback("moment.export.settings.title", "Export Video"));
+		super(Component.translatableWithFallback("moment.export.settings.title", "Export Video"));
 		this.parent = parent;
 		this.replayFile = replayFile;
 		this.durationMs = Math.max(0L, durationMs);
@@ -117,9 +117,9 @@ public final class ExportSettingsScreen extends ImGuiScreen {
 			return;
 		}
 		EncoderProber.probeAsync(ffmpegStatus.executable()).thenAccept(result -> {
-			if (this.client != null) {
-				this.client.execute(() -> {
-					if (this.client.currentScreen == this) {
+			if (this.minecraft != null) {
+				this.minecraft.execute(() -> {
+					if (VersionCompat.screen(this.minecraft) == this) {
 						applyProbeResult(result);
 					}
 				});
@@ -173,10 +173,10 @@ public final class ExportSettingsScreen extends ImGuiScreen {
 			downloadMessage = msg;
 			downloadProgress = pct;
 		}).whenComplete((status, err) -> {
-			if (this.client == null) {
+			if (this.minecraft == null) {
 				return;
 			}
-			this.client.execute(() -> {
+			this.minecraft.execute(() -> {
 				downloading = false;
 				if (err != null) {
 					Throwable cause = err.getCause() != null ? err.getCause() : err;
@@ -191,16 +191,16 @@ public final class ExportSettingsScreen extends ImGuiScreen {
 	}
 
 	private void startExport() {
-		if (this.client == null || replayFile == null || !ffmpegStatus.installed()) {
+		if (this.minecraft == null || replayFile == null || !ffmpegStatus.installed()) {
 			return;
 		}
 		settings.save();
 		EnvironmentOverride.setAspectGuide(settings.aspectCrop());
-		MinecraftClient mc = this.client;
+		Minecraft mc = this.minecraft;
 		ImGuiBackend.runAfterFrame(() -> {
 			Path out = ReplayExporter.start(mc, replayFile, settings);
 			if (out != null) {
-				mc.setScreen(null);
+				VersionCompat.setScreen(mc, null);
 			} else {
 				statusNote = "Could not start export (check logs)";
 			}
@@ -208,29 +208,29 @@ public final class ExportSettingsScreen extends ImGuiScreen {
 	}
 
 	private void openRendersFolder() {
-		if (this.client == null) {
+		if (this.minecraft == null) {
 			return;
 		}
-		Path dir = this.client.runDirectory.toPath().resolve("moment").resolve("renders");
+		Path dir = this.minecraft.gameDirectory.toPath().resolve("moment").resolve("renders");
 		try {
 			Files.createDirectories(dir);
 		} catch (Exception e) {
 			org.slf4j.LoggerFactory.getLogger("moment").warn("could not create renders dir {}: {}", dir, e.toString());
 		}
-		Util.getOperatingSystem().open(dir.toFile());
+		VersionCompat.openPath(dir);
 	}
 
 	@Override
-	public void close() {
+	public void onClose() {
 		settings.save();
 		EnvironmentOverride.setAspectGuide(settings.aspectCrop());
-		if (this.client != null) {
-			this.client.setScreen(parent);
+		if (this.minecraft != null) {
+			VersionCompat.setScreen(this.minecraft, parent);
 		}
 	}
 
 	@Override
-	public void buildImGui(MinecraftClient client) {
+	public void buildImGui(Minecraft client) {
 		if (!probedOnOpen) {
 			probedOnOpen = true;
 			refreshFfmpegAndEncoders();
@@ -392,7 +392,7 @@ public final class ExportSettingsScreen extends ImGuiScreen {
 				}
 				ImGui.sameLine(0.0f, gap);
 				if (ImGuiTheme.chromeButton("##exp_back", null, "Back", footW, 30.0f, ImGuiTheme.ButtonKind.SUBTLE)) {
-					close();
+					onClose();
 				}
 			}
 			ImGui.endChild();
@@ -402,7 +402,7 @@ public final class ExportSettingsScreen extends ImGuiScreen {
 		ImGui.popStyleColor();
 		ImGui.popStyleVar();
 		if (closeClicked) {
-			close();
+			onClose();
 		}
 	}
 

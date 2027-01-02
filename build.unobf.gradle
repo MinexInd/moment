@@ -1,0 +1,102 @@
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+repositories {
+	mavenCentral()
+	maven { url = "https://api.modrinth.com/maven" }
+}
+
+loom {
+	splitEnvironmentSourceSets()
+
+	mods {
+		"moment" {
+			sourceSet sourceSets.main
+			sourceSet sourceSets.client
+		}
+	}
+
+	runs {
+		configureEach {
+			vmArgs '--enable-native-access=ALL-UNNAMED', '--sun-misc-unsafe-memory-access=allow'
+		}
+	}
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+	implementation "com.github.luben:zstd-jni:${project.zstd_jni_version}"
+	include "com.github.luben:zstd-jni:${project.zstd_jni_version}"
+	implementation "org.jctools:jctools-core:${project.jctools_version}"
+	include "org.jctools:jctools-core:${project.jctools_version}"
+
+	implementation "io.github.spair:imgui-java-binding:${project.imgui_version}"
+	include "io.github.spair:imgui-java-binding:${project.imgui_version}"
+	implementation("io.github.spair:imgui-java-lwjgl3:${project.imgui_version}") {
+		exclude group: "org.lwjgl"
+	}
+	include("io.github.spair:imgui-java-lwjgl3:${project.imgui_version}") {
+		exclude group: "org.lwjgl"
+	}
+	runtimeOnly "io.github.spair:imgui-java-natives-windows:${project.imgui_version}"
+	include "io.github.spair:imgui-java-natives-windows:${project.imgui_version}"
+	runtimeOnly "io.github.spair:imgui-java-natives-linux:${project.imgui_version}"
+	include "io.github.spair:imgui-java-natives-linux:${project.imgui_version}"
+	runtimeOnly "io.github.spair:imgui-java-natives-macos:${project.imgui_version}"
+	include "io.github.spair:imgui-java-natives-macos:${project.imgui_version}"
+
+	if (project.findProperty('sodium_version')) {
+		runtimeOnly "maven.modrinth:sodium:${project.sodium_version}"
+	}
+	if (project.findProperty('iris_version')) {
+		runtimeOnly "maven.modrinth:iris:${project.iris_version}"
+	}
+}
+
+processResources {
+	def ver = project.version
+	def mcRange = project.findProperty('minecraft_range') ?: "~${project.minecraft_version}"
+	def javaVer = project.findProperty('java_version') ?: "25"
+	inputs.properties([version: ver, minecraft_range: mcRange, java_version: javaVer])
+
+	filesMatching("fabric.mod.json") {
+		expand "version": ver, "minecraft_range": mcRange, "java_version": javaVer
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = (project.findProperty('java_version') ?: '25') as int
+}
+
+tasks.withType(AbstractArchiveTask).configureEach {
+	preserveFileTimestamps = false
+	reproducibleFileOrder = true
+}
+
+base {
+	archivesName = "moment-${project.minecraft_version}"
+}
+
+java {
+	withSourcesJar()
+
+	def javaEnum = JavaVersion.toVersion(project.findProperty('java_version') ?: '25')
+	sourceCompatibility = javaEnum
+	targetCompatibility = javaEnum
+}
+
+jar {
+	def projectName = rootProject.name
+	inputs.property "projectName", projectName
+
+	from(rootProject.file("LICENSE")) {
+		rename { "${it}_$projectName" }
+	}
+	from(rootProject.file("THIRD_PARTY_NOTICES.md")) {
+		into "META-INF"
+	}
+}

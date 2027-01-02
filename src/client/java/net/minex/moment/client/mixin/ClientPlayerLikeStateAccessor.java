@@ -1,58 +1,58 @@
 package net.minex.moment.client.mixin;
 
-import net.minecraft.client.network.ClientPlayerLikeState;
-import net.minecraft.util.math.Vec3d;
+import net.minecraft.client.entity.ClientAvatarState;
+import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
 /** Allows smooth cape/render-state updates during replay interpolation. */
-@Mixin(ClientPlayerLikeState.class)
+@Mixin(ClientAvatarState.class)
 public interface ClientPlayerLikeStateAccessor {
-	@Accessor("x")
+	@Accessor("xCloak")
 	double moment$getX();
 
-	@Accessor("x")
+	@Accessor("xCloak")
 	void moment$setX(double x);
 
-	@Accessor("y")
+	@Accessor("yCloak")
 	double moment$getY();
 
-	@Accessor("y")
+	@Accessor("yCloak")
 	void moment$setY(double y);
 
-	@Accessor("z")
+	@Accessor("zCloak")
 	double moment$getZ();
 
-	@Accessor("z")
+	@Accessor("zCloak")
 	void moment$setZ(double z);
 
-	@Accessor("lastX")
+	@Accessor("xCloakO")
 	void moment$setLastX(double lastX);
 
-	@Accessor("lastY")
+	@Accessor("yCloakO")
 	void moment$setLastY(double lastY);
 
-	@Accessor("lastZ")
+	@Accessor("zCloakO")
 	void moment$setLastZ(double lastZ);
 
-	@Accessor("velocity")
-	void moment$setVelocity(Vec3d velocity);
+	@Accessor("deltaMovementOnPreviousTick")
+	void moment$setVelocity(Vec3 velocity);
 
-	@Accessor("movement")
+	@Accessor("bob")
 	float moment$getMovement();
 
-	@Accessor("movement")
+	@Accessor("bob")
 	void moment$setMovement(float movement);
 
-	@Accessor("lastMovement")
+	@Accessor("bobO")
 	void moment$setLastMovement(float lastMovement);
 
-	@Accessor("distanceMoved")
+	@Accessor("walkDist")
 	float moment$getDistanceMoved();
 
-	@Accessor("distanceMoved")
+	@Accessor("walkDist")
 	void moment$setDistanceMoved(float distanceMoved);
 
-	@Accessor("lastDistanceMoved")
+	@Accessor("walkDistO")
 	void moment$setLastDistanceMoved(float lastDistanceMoved);
 }

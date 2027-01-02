@@ -1,16 +1,28 @@
 package net.minex.moment.client.replay;
 
+//? if >=26.4 {
+/*import net.fabricmc.fabric.api.client.rendering.v1.level.LevelSubmitContext;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;*/
+//? } else if >=26.1 {
+/*import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;*/
+//? } else {
 import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderEvents;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.render.Camera;
-import net.minecraft.client.render.RenderLayers;
-import net.minecraft.client.render.VertexConsumer;
-import net.minecraft.client.render.VertexConsumerProvider;
-import net.minecraft.client.util.math.MatrixStack;
-import net.minecraft.util.math.Vec3d;
+import net.minecraft.client.renderer.MultiBufferSource;
+//? }
+import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
+//? if >=1.21.11 {
+import net.minecraft.client.renderer.rendertype.RenderTypes;
+//? } else {
+/*import net.minecraft.client.renderer.RenderType;*/
+//? }
+import net.minecraft.world.phys.Vec3;
+import net.minex.moment.client.compat.VersionCompat;
 import net.minex.moment.client.export.ReplayExporter;
-
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import java.util.List;
 
 /** Draws the active project's 3D camera spline and keyframe markers in Free Cam. */
@@ -25,34 +37,87 @@ public final class CameraPathRenderer {
 	}
 
 	public static void register() {
+		//? if >=26.1 {
+		/*LevelRenderEvents.COLLECT_SUBMITS.register(CameraPathRenderer::collectSubmits);*/
+		//? } else {
 		WorldRenderEvents.END_MAIN.register(CameraPathRenderer::render);
+		//? }
 	}
 
-	private static void render(WorldRenderContext ctx) {
-		if (!ReplayManager.isActive() || ReplayExporter.isExporting() || !ReplayCameraController.isFreecam()) {
+	//? if >=26.4 {
+	/*private static void collectSubmits(LevelSubmitContext ctx) {
+		if (!shouldRender()) {
 			return;
 		}
 		ReplayProject project = ReplayManager.activeProject();
-		if (project == null || !project.showCameraPath()) {
-			return;
-		}
 		List<CameraPath.CameraKeyframe> kfs = project.sortedCameraKeyframes();
-		if (kfs.size() < 2) {
+		Minecraft client = Minecraft.getInstance();
+		if (client == null || client.gameRenderer == null || ctx.poseStack() == null || ctx.submitNodeCollector() == null) {
 			return;
 		}
-		MinecraftClient client = MinecraftClient.getInstance();
+		Camera cam = VersionCompat.mainCamera(client);
+		if (cam == null || !cam.isInitialized()) {
+			return;
+		}
+		Vec3 camPos = cam.position();
+		ctx.submitNodeCollector().submitCustomGeometry(ctx.poseStack(), RenderTypes.lines(),
+				(entry, vc) -> drawPath(vc, entry, kfs, camPos));
+	}*/
+	//? } else if >=26.1 {
+	/*private static void collectSubmits(LevelRenderContext ctx) {
+		if (!shouldRender()) {
+			return;
+		}
+		ReplayProject project = ReplayManager.activeProject();
+		List<CameraPath.CameraKeyframe> kfs = project.sortedCameraKeyframes();
+		Minecraft client = Minecraft.getInstance();
+		if (client == null || client.gameRenderer == null || ctx.poseStack() == null || ctx.submitNodeCollector() == null) {
+			return;
+		}
+		Camera cam = VersionCompat.mainCamera(client);
+		if (cam == null || !cam.isInitialized()) {
+			return;
+		}
+		Vec3 camPos = cam.position();
+		ctx.submitNodeCollector().submitCustomGeometry(ctx.poseStack(), RenderTypes.lines(),
+				(entry, vc) -> drawPath(vc, entry, kfs, camPos));
+	}*/
+	//? } else {
+	private static void render(WorldRenderContext ctx) {
+		if (!shouldRender()) {
+			return;
+		}
+		ReplayProject project = ReplayManager.activeProject();
+		List<CameraPath.CameraKeyframe> kfs = project.sortedCameraKeyframes();
+		Minecraft client = Minecraft.getInstance();
 		if (client == null || client.gameRenderer == null || ctx.matrices() == null || ctx.consumers() == null) {
 			return;
 		}
-		Camera cam = client.gameRenderer.getCamera();
-		if (cam == null || !cam.isReady()) {
+		Camera cam = VersionCompat.mainCamera(client);
+		if (cam == null || !cam.isInitialized()) {
 			return;
 		}
-		Vec3d camPos = cam.getCameraPos();
-		MatrixStack matrices = ctx.matrices();
-		VertexConsumerProvider consumers = ctx.consumers();
-		VertexConsumer vc = consumers.getBuffer(RenderLayers.lines());
-		MatrixStack.Entry entry = matrices.peek();
+		Vec3 camPos = cam.position();
+		MultiBufferSource consumers = ctx.consumers();
+		//? if >=1.21.11 {
+		VertexConsumer vc = consumers.getBuffer(RenderTypes.lines());
+		//? } else {
+		/*VertexConsumer vc = consumers.getBuffer(RenderType.lines());*/
+		//? }
+		drawPath(vc, ctx.matrices().last(), kfs, camPos);
+	}
+	//? }
+
+	private static boolean shouldRender() {
+		if (!ReplayManager.isActive() || ReplayExporter.isExporting() || !ReplayCameraController.isFreecam()) {
+			return false;
+		}
+		ReplayProject project = ReplayManager.activeProject();
+		return project != null && project.showCameraPath() && project.sortedCameraKeyframes().size() >= 2;
+	}
+
+	private static void drawPath(
+			VertexConsumer vc, PoseStack.Pose entry, List<CameraPath.CameraKeyframe> kfs, Vec3 camPos) {
 
 		List<CameraPath.PathSample> samples = CameraPath.samplePath(kfs, 12);
 		for (int i = 0; i < samples.size() - 1; i++) {
@@ -87,7 +152,7 @@ public final class CameraPathRenderer {
 
 	private static void drawSegment(
 			VertexConsumer vc,
-			MatrixStack.Entry entry,
+			PoseStack.Pose entry,
 			float x1, float y1, float z1,
 			float x2, float y2, float z2,
 			int r, int g, int b, int a,
@@ -102,7 +167,12 @@ public final class CameraPathRenderer {
 		float nx = dx / len;
 		float ny = dy / len;
 		float nz = dz / len;
-		vc.vertex(entry, x1, y1, z1).color(r, g, b, a).normal(entry, nx, ny, nz).lineWidth(lineWidth);
-		vc.vertex(entry, x2, y2, z2).color(r, g, b, a).normal(entry, nx, ny, nz).lineWidth(lineWidth);
+		//? if >=1.21.11 {
+		vc.addVertex(entry, x1, y1, z1).setColor(r, g, b, a).setNormal(entry, nx, ny, nz).setLineWidth(lineWidth);
+		vc.addVertex(entry, x2, y2, z2).setColor(r, g, b, a).setNormal(entry, nx, ny, nz).setLineWidth(lineWidth);
+		//? } else {
+		/*vc.addVertex(entry, x1, y1, z1).setColor(r, g, b, a).setNormal(entry, nx, ny, nz);*/
+		/*vc.addVertex(entry, x2, y2, z2).setColor(r, g, b, a).setNormal(entry, nx, ny, nz);*/
+		//? }
 	}
 }

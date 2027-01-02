@@ -2,15 +2,15 @@ package net.minex.moment.client.replay;
 
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.embedded.EmbeddedChannel;
-import net.minecraft.network.ClientConnection;
-import net.minecraft.network.NetworkSide;
-import net.minecraft.network.handler.NetworkStateTransitions;
-import net.minecraft.network.handler.PacketBundleHandler;
-import net.minecraft.network.handler.PacketBundler;
-import net.minecraft.network.handler.PacketUnbundler;
-import net.minecraft.network.listener.PacketListener;
-import net.minecraft.network.packet.Packet;
-import net.minecraft.network.state.NetworkState;
+import net.minecraft.network.Connection;
+import net.minecraft.network.PacketBundlePacker;
+import net.minecraft.network.PacketBundleUnpacker;
+import net.minecraft.network.PacketListener;
+import net.minecraft.network.ProtocolInfo;
+import net.minecraft.network.UnconfiguredPipelineHandler;
+import net.minecraft.network.protocol.BundlerInfo;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.PacketFlow;
 import net.minex.moment.mixin.ClientConnectionAccessor;
 import net.minex.moment.replay.ReplayLink;
 
@@ -19,31 +19,31 @@ import net.minex.moment.replay.ReplayLink;
  * into an embedded channel, and outgoing packets are dropped instead of sent.
  * Phase swaps are applied inline, because there is no Netty event loop to hop to.
  */
-final class ReplayConnection extends ClientConnection implements ReplayLink {
+final class ReplayConnection extends Connection implements ReplayLink {
 	private long sentPackets;
 
 	ReplayConnection() {
-		super(NetworkSide.CLIENTBOUND);
+		super(PacketFlow.CLIENTBOUND);
 	}
 
 	@Override
-	public <T extends PacketListener> void transitionInbound(NetworkState<T> state, T packetListener) {
+	public <T extends PacketListener> void setupInboundProtocol(ProtocolInfo<T> state, T packetListener) {
 		((ClientConnectionAccessor) (Object) this).moment$setPacketListener(packetListener);
-		NetworkStateTransitions.DecoderTransitioner transitioner = NetworkStateTransitions.decoderTransitioner(state);
-		PacketBundleHandler bundleHandler = state.bundleHandler();
+		UnconfiguredPipelineHandler.InboundConfigurationTask transitioner = UnconfiguredPipelineHandler.setupInboundProtocol(state);
+		BundlerInfo bundleHandler = state.bundlerInfo();
 		if (bundleHandler != null) {
-			PacketBundler bundler = new PacketBundler(bundleHandler);
+			PacketBundlePacker bundler = new PacketBundlePacker(bundleHandler);
 			transitioner = transitioner.andThen(context -> context.pipeline().addAfter("decoder", "bundler", bundler));
 		}
 		channel().writeOutbound(transitioner);
 	}
 
 	@Override
-	public void transitionOutbound(NetworkState<?> newState) {
-		NetworkStateTransitions.EncoderTransitioner transitioner = NetworkStateTransitions.encoderTransitioner(newState);
-		PacketBundleHandler bundleHandler = newState.bundleHandler();
+	public void setupOutboundProtocol(ProtocolInfo<?> newState) {
+		UnconfiguredPipelineHandler.OutboundConfigurationTask transitioner = UnconfiguredPipelineHandler.setupOutboundProtocol(newState);
+		BundlerInfo bundleHandler = newState.bundlerInfo();
 		if (bundleHandler != null) {
-			PacketUnbundler unbundler = new PacketUnbundler(bundleHandler);
+			PacketBundleUnpacker unbundler = new PacketBundleUnpacker(bundleHandler);
 			transitioner = transitioner.andThen(context -> context.pipeline().addAfter("encoder", "unbundler", unbundler));
 		}
 		channel().writeOutbound(transitioner);

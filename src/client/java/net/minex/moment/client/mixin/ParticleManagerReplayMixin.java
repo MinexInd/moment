@@ -1,9 +1,9 @@
 package net.minex.moment.client.mixin;
 
 import net.minecraft.client.particle.Particle;
-import net.minecraft.client.particle.ParticleManager;
-import net.minecraft.entity.Entity;
-import net.minecraft.particle.ParticleEffect;
+import net.minecraft.client.particle.ParticleEngine;
+import net.minecraft.core.particles.ParticleOptions;
+import net.minecraft.world.entity.Entity;
 import net.minex.moment.client.replay.ReplayManager;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /** Freezes particles on replay pause and suppresses particle & emitter spawns (including totem emitters) during seeks. */
-@Mixin(ParticleManager.class)
+@Mixin(ParticleEngine.class)
 public class ParticleManagerReplayMixin {
 	@Inject(method = "tick()V", at = @At("HEAD"), cancellable = true)
 	private void moment$freezeParticlesOnPause(CallbackInfo ci) {
@@ -21,7 +21,7 @@ public class ParticleManagerReplayMixin {
 		}
 	}
 
-	@Inject(method = "addParticle(Lnet/minecraft/client/particle/Particle;)V", at = @At("HEAD"), cancellable = true)
+	@Inject(method = "add(Lnet/minecraft/client/particle/Particle;)V", at = @At("HEAD"), cancellable = true)
 	private void moment$skipParticleObjDuringSeek(Particle particle, CallbackInfo ci) {
 		if (ReplayManager.isSeeking() || ReplayManager.isWorldFrozen()) {
 			ci.cancel();
@@ -29,12 +29,12 @@ public class ParticleManagerReplayMixin {
 	}
 
 	@Inject(
-			method = "addParticle(Lnet/minecraft/particle/ParticleEffect;DDDDDD)Lnet/minecraft/client/particle/Particle;",
+			method = "createParticle(Lnet/minecraft/core/particles/ParticleOptions;DDDDDD)Lnet/minecraft/client/particle/Particle;",
 			at = @At("HEAD"),
 			cancellable = true
 	)
 	private void moment$skipParticleDuringSeek(
-			ParticleEffect parameters, double x, double y, double z,
+			ParticleOptions parameters, double x, double y, double z,
 			double velocityX, double velocityY, double velocityZ,
 			CallbackInfoReturnable<Particle> cir) {
 		if (ReplayManager.isSeeking() || ReplayManager.isWorldFrozen()) {
@@ -43,22 +43,22 @@ public class ParticleManagerReplayMixin {
 	}
 
 	@Inject(
-			method = "addEmitter(Lnet/minecraft/entity/Entity;Lnet/minecraft/particle/ParticleEffect;)V",
+			method = "createTrackingEmitter(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/core/particles/ParticleOptions;)V",
 			at = @At("HEAD"),
 			cancellable = true
 	)
-	private void moment$skipEmitterDuringSeek(Entity entity, ParticleEffect parameters, CallbackInfo ci) {
+	private void moment$skipEmitterDuringSeek(Entity entity, ParticleOptions parameters, CallbackInfo ci) {
 		if (ReplayManager.isSeeking() || ReplayManager.isWorldFrozen()) {
 			ci.cancel();
 		}
 	}
 
 	@Inject(
-			method = "addEmitter(Lnet/minecraft/entity/Entity;Lnet/minecraft/particle/ParticleEffect;I)V",
+			method = "createTrackingEmitter(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/core/particles/ParticleOptions;I)V",
 			at = @At("HEAD"),
 			cancellable = true
 	)
-	private void moment$skipTimedEmitterDuringSeek(Entity entity, ParticleEffect parameters, int maxAge, CallbackInfo ci) {
+	private void moment$skipTimedEmitterDuringSeek(Entity entity, ParticleOptions parameters, int maxAge, CallbackInfo ci) {
 		if (ReplayManager.isSeeking() || ReplayManager.isWorldFrozen()) {
 			ci.cancel();
 		}

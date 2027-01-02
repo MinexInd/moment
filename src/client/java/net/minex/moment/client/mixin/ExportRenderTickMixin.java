@@ -1,6 +1,6 @@
 package net.minex.moment.client.mixin;
 
-import net.minecraft.client.render.RenderTickCounter;
+import net.minecraft.client.DeltaTracker;
 import net.minex.moment.client.export.ReplayExporter;
 import net.minex.moment.client.replay.ReplayManager;
 import org.spongepowered.asm.mixin.Mixin;
@@ -10,24 +10,24 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-@Mixin(RenderTickCounter.Dynamic.class)
+@Mixin(DeltaTracker.Timer.class)
 public class ExportRenderTickMixin {
 	@Shadow
-	private float dynamicDeltaTicks;
+	private float deltaTicks;
 	@Shadow
-	private float tickProgress;
+	private float deltaTickResidual;
 	@Shadow
-	private float fixedDeltaTicks;
+	private float realtimeDeltaTicks;
 	@Shadow
-	private float tickProgressBeforePause;
+	private float pausedDeltaTickResidual;
 	@Shadow
-	private long lastTimeMillis;
+	private long lastMs;
 	@Shadow
-	private long timeMillis;
+	private long lastUiMs;
 	@Shadow
 	private boolean paused;
 	@Shadow
-	private boolean tickFrozen;
+	private boolean frozen;
 
 	@Unique
 	private boolean moment$frozenActive;
@@ -42,7 +42,7 @@ public class ExportRenderTickMixin {
 		if (ReplayManager.isWorldFrozen()) {
 			if (!this.moment$frozenActive) {
 				// Snap to 1.0 after a seek/initial paused load; otherwise hold the exact sub-tick pause fraction.
-				this.moment$frozenTickProgress = (seekGen != this.moment$lastSeekGen) ? 1.0f : this.tickProgress;
+				this.moment$frozenTickProgress = (seekGen != this.moment$lastSeekGen) ? 1.0f : this.deltaTickResidual;
 				this.moment$frozenActive = true;
 				this.moment$lastSeekGen = seekGen;
 			} else if (seekGen != this.moment$lastSeekGen) {
@@ -51,14 +51,58 @@ public class ExportRenderTickMixin {
 			}
 		} else {
 			if (this.moment$frozenActive) {
-				this.tickProgress = this.moment$frozenTickProgress;
+				this.deltaTickResidual = this.moment$frozenTickProgress;
 				this.moment$frozenActive = false;
 			}
 			this.moment$lastSeekGen = seekGen;
 		}
 	}
 
-	@Inject(method = "beginRenderTick(JZ)I", at = @At("HEAD"), cancellable = true)
+	//? if >=26.1 {
+	/*@Inject(method = "advanceGameTime(J)I", at = @At("HEAD"), cancellable = true)
+	private void moment$deterministicTickDelta(long timeMillis, CallbackInfoReturnable<Integer> cir) {
+		if (!ReplayExporter.isSteppingFrame()) {
+			moment$syncPauseFreezeState();
+			return;
+		}
+		this.moment$frozenActive = false;
+		float tickDelta = ReplayExporter.currentTickDelta();
+		float dynamicDelta = ReplayExporter.currentDynamicDelta();
+		this.deltaTickResidual = tickDelta;
+		this.pausedDeltaTickResidual = tickDelta;
+		this.deltaTicks = dynamicDelta;
+		this.realtimeDeltaTicks = dynamicDelta;
+		this.lastMs = timeMillis;
+		this.lastUiMs = timeMillis;
+		this.paused = false;
+		this.frozen = false;
+		cir.setReturnValue(0);
+	}
+
+	@Inject(method = "advanceRealTime(J)V", at = @At("HEAD"), cancellable = true)
+	private void moment$deterministicRealTime(long timeMillis, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+		if (!ReplayExporter.isSteppingFrame()) {
+			return;
+		}
+		this.realtimeDeltaTicks = ReplayExporter.currentDynamicDelta();
+		this.lastUiMs = timeMillis;
+		ci.cancel();
+	}
+
+	@Inject(method = "getGameTimeDeltaPartialTick(Z)F", at = @At("HEAD"), cancellable = true)
+	private void moment$freezeTickProgressWhenPaused(boolean ignoreFreeze, CallbackInfoReturnable<Float> cir) {
+		if (!ReplayExporter.isSteppingFrame() && ReplayManager.isWorldFrozen()) {
+			moment$syncPauseFreezeState();
+			cir.setReturnValue(this.moment$frozenTickProgress);
+		}
+	}
+
+	@Inject(method = "advanceGameTime(J)I", at = @At("RETURN"))
+	private void moment$afterRenderTick(long timeMillis, CallbackInfoReturnable<Integer> cir) {
+		ReplayExporter.onPostRenderTick(cir.getReturnValueI());
+	}*/
+	//? } else {
+	@Inject(method = "advanceTime(JZ)I", at = @At("HEAD"), cancellable = true)
 	private void moment$deterministicTickDelta(long timeMillis, boolean tick, CallbackInfoReturnable<Integer> cir) {
 		if (!ReplayExporter.isSteppingFrame()) {
 			moment$syncPauseFreezeState();
@@ -67,18 +111,18 @@ public class ExportRenderTickMixin {
 		this.moment$frozenActive = false;
 		float tickDelta = ReplayExporter.currentTickDelta();
 		float dynamicDelta = ReplayExporter.currentDynamicDelta();
-		this.tickProgress = tickDelta;
-		this.tickProgressBeforePause = tickDelta;
-		this.dynamicDeltaTicks = dynamicDelta;
-		this.fixedDeltaTicks = dynamicDelta;
-		this.lastTimeMillis = timeMillis;
-		this.timeMillis = timeMillis;
+		this.deltaTickResidual = tickDelta;
+		this.pausedDeltaTickResidual = tickDelta;
+		this.deltaTicks = dynamicDelta;
+		this.realtimeDeltaTicks = dynamicDelta;
+		this.lastMs = timeMillis;
+		this.lastUiMs = timeMillis;
 		this.paused = false;
-		this.tickFrozen = false;
+		this.frozen = false;
 		cir.setReturnValue(0);
 	}
 
-	@Inject(method = "getTickProgress(Z)F", at = @At("HEAD"), cancellable = true)
+	@Inject(method = "getGameTimeDeltaPartialTick(Z)F", at = @At("HEAD"), cancellable = true)
 	private void moment$freezeTickProgressWhenPaused(boolean ignoreFreeze, CallbackInfoReturnable<Float> cir) {
 		if (!ReplayExporter.isSteppingFrame() && ReplayManager.isWorldFrozen()) {
 			moment$syncPauseFreezeState();
@@ -86,8 +130,9 @@ public class ExportRenderTickMixin {
 		}
 	}
 
-	@Inject(method = "beginRenderTick(JZ)I", at = @At("RETURN"))
+	@Inject(method = "advanceTime(JZ)I", at = @At("RETURN"))
 	private void moment$afterRenderTick(long timeMillis, boolean tick, CallbackInfoReturnable<Integer> cir) {
 		ReplayExporter.onPostRenderTick(cir.getReturnValueI());
 	}
+	//? }
 }

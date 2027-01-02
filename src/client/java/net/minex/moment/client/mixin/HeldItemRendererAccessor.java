@@ -1,46 +1,54 @@
 package net.minex.moment.client.mixin;
 
-import net.minecraft.client.render.item.HeldItemRenderer;
-import net.minecraft.item.ItemStack;
+//? if >=26.3 {
+/*import net.minecraft.client.player.FirstPersonHandsAndItems;*/
+//? } else {
+import net.minecraft.client.renderer.ItemInHandRenderer;
+//? }
+import net.minecraft.world.item.ItemStack;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
-/** Exposes HeldItemRenderer item stacks and equip progress fields for exact attack-cooldown capture and replay. */
-@Mixin(HeldItemRenderer.class)
+/** Exposes held-item stacks and equip progress fields for exact attack-cooldown capture and replay. */
+//? if >=26.3 {
+/*@Mixin(FirstPersonHandsAndItems.class)*/
+//? } else {
+@Mixin(ItemInHandRenderer.class)
+//? }
 public interface HeldItemRendererAccessor {
-	@Accessor("equipProgressMainHand")
+	@Accessor("mainHandHeight")
 	float moment$getEquipProgressMainHand();
 
-	@Accessor("equipProgressMainHand")
+	@Accessor("mainHandHeight")
 	void moment$setEquipProgressMainHand(float value);
 
-	@Accessor("lastEquipProgressMainHand")
+	@Accessor("oMainHandHeight")
 	float moment$getLastEquipProgressMainHand();
 
-	@Accessor("lastEquipProgressMainHand")
+	@Accessor("oMainHandHeight")
 	void moment$setLastEquipProgressMainHand(float value);
 
-	@Accessor("equipProgressOffHand")
+	@Accessor("offHandHeight")
 	float moment$getEquipProgressOffHand();
 
-	@Accessor("equipProgressOffHand")
+	@Accessor("offHandHeight")
 	void moment$setEquipProgressOffHand(float value);
 
-	@Accessor("lastEquipProgressOffHand")
+	@Accessor("oOffHandHeight")
 	float moment$getLastEquipProgressOffHand();
 
-	@Accessor("lastEquipProgressOffHand")
+	@Accessor("oOffHandHeight")
 	void moment$setLastEquipProgressOffHand(float value);
 
-	@Accessor("mainHand")
+	@Accessor("mainHandItem")
 	ItemStack moment$getMainHand();
 
-	@Accessor("mainHand")
+	@Accessor("mainHandItem")
 	void moment$setMainHand(ItemStack stack);
 
-	@Accessor("offHand")
+	@Accessor("offHandItem")
 	ItemStack moment$getOffHand();
 
-	@Accessor("offHand")
+	@Accessor("offHandItem")
 	void moment$setOffHand(ItemStack stack);
 }
